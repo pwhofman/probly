@@ -24,6 +24,7 @@ from api.scoring import (
     likelihood_sum,
     mean_token_entropy,
     msp,
+    p_true_zeroshot,
 )
 from common.data import cache_path, load_jsonl
 from fastapi.testclient import TestClient
@@ -33,7 +34,7 @@ from methods import (
     mean_token_entropy as plugin_mean_token_entropy,
     msp as plugin_msp,
 )
-from selector.profile import Calibration, MethodChoice, Metrics, Profile, save_profile
+from selector.profile import PROFILES_ROOT, Calibration, MethodChoice, Metrics, Profile, save_profile
 
 MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
 QWEN_ID = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -42,7 +43,9 @@ D4_EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "profile_example_
 client = TestClient(app)
 
 
-def make_profile(name: str = "tiny", method: str = "likelihood_mean", cost: float = 1.0, **changes: object) -> Profile:
+def make_profile(
+    name: str = "tiny", method: str = "likelihood_mean", cost: float = 1.0, family: str = "baseline", **changes: object
+) -> Profile:
     """A valid profile for SmolLM2 135M; keyword arguments replace fields."""
     fields: dict[str, Any] = {
         "model": name,
@@ -51,7 +54,7 @@ def make_profile(name: str = "tiny", method: str = "likelihood_mean", cost: floa
         "n_questions": 200,
         "split_seed": 0,
         "calibration_size": 100,
-        "method": MethodChoice(name=method, family="baseline", access="logprobs", cost=cost),
+        "method": MethodChoice(name=method, family=family, access="logprobs", cost=cost),
         "reason": "test profile",
         "calibration_metrics": METRICS,
         "calibration": Calibration(type="platt", parameters={"a": 1.0, "b": -2.0}),
@@ -135,9 +138,10 @@ def test_budget_below_method_cost_rejected() -> None:
 
 
 def test_unsupported_method_returns_501(profiles: Path) -> None:
-    save_profile(make_profile(method="p_true_zeroshot"), profiles / "tiny.json")
+    save_profile(make_profile(method="semantic_entropy", family="agreement", cost=12.0), profiles / "tiny.json")
     r = client.post("/uncertainty", json={"question": "hi", "model": "tiny"})
     assert r.status_code == 501
+    assert "semantic_entropy" in r.json()["detail"]
 
 
 def test_uncalibrated_raw_score_returns_500(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,18 +180,21 @@ def test_invalid_requests_rejected(payload: dict) -> None:
 
 @pytest.mark.skipif(not D4_EXAMPLE.exists(), reason="D4 example profile not found")
 @pytest.mark.parametrize("model", ["qwen1.5b", "Qwen/Qwen2.5-1.5B-Instruct"])
-def test_real_d4_example_profile_is_found_and_not_yet_supported(
+def test_real_d4_example_profile_is_found_and_served(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str
 ) -> None:
-    """D's example profile loads through the API; its method (p_true_zeroshot) is not computable yet."""
+    """D's example profile (p_true_zeroshot, not calibrated, a probability) gives confidence = p(True)."""
     shutil.copy(D4_EXAMPLE, tmp_path / "qwen1.5b.json")
     monkeypatch.setenv("PROFILES_DIR", str(tmp_path))
     profile = find_profile(model)
     assert profile is not None
     assert profile.method.name == "p_true_zeroshot"
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    monkeypatch.setitem(SCORERS, "p_true_zeroshot", lambda _: 0.3)
     r = client.post("/uncertainty", json={"question": "hi", "model": model})
-    assert r.status_code == 501
-    assert "p_true_zeroshot" in r.json()["detail"]
+    assert r.status_code == 200
+    assert r.json()["confidence"] == pytest.approx(0.7)
+    assert r.json()["cost"] == 2.0
 
 
 @pytest.mark.skipif(not D4_EXAMPLE.exists(), reason="D4 example profile not found")
@@ -196,6 +203,60 @@ def test_real_d4_example_profile_budget_is_checked(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("PROFILES_DIR", str(tmp_path))
     r = client.post("/uncertainty", json={"question": "hi", "model": "qwen1.5b", "budget": 1.0})
     assert r.status_code == 422
+
+
+def test_real_3b_profile_is_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    """profiles/qwen3b.json chooses p_true_zeroshot (isotonic); the API now serves it instead of 501."""
+    if not (PROFILES_ROOT / "qwen3b.json").exists():
+        pytest.skip("profiles/qwen3b.json not found")
+    monkeypatch.delenv("PROFILES_DIR", raising=False)
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    confidences = []
+    for u in (0.05, 0.95):
+        monkeypatch.setitem(SCORERS, "p_true_zeroshot", lambda _, u=u: u)
+        r = client.post("/uncertainty", json={"question": "hi", "model": "qwen3b"})
+        assert r.status_code == 200
+        assert r.json()["method"] == "p_true_zeroshot"
+        confidences.append(r.json()["confidence"])
+    assert confidences[0] >= confidences[1]  # isotonic calibration is monotone
+
+
+def test_p_true_scorer_calls_the_plugin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scorer passes question and answer to methods/p_true_zeroshot.py on the API's loaded model."""
+    model, tok = object(), object()
+    seen: dict[str, Any] = {}
+
+    def fake_score(rows: list[dict], m: object, t: object) -> dict:
+        seen.update(rows=rows, model=m, tok=t)
+        return {"uncertainty": [0.25]}
+
+    monkeypatch.setattr("api.scoring._load", lambda _: (model, tok, None))
+    monkeypatch.setattr("api.scoring.plugin_p_true_zeroshot.score", fake_score)
+    gen = Generation(
+        answer="Paris", token_logprobs=[-0.1], token_entropies=[0.5], question="Capital?", model_id=MODEL_ID
+    )
+    assert p_true_zeroshot(gen) == 0.25
+    assert seen["model"] is model
+    assert seen["tok"] is tok
+    assert seen["rows"][0]["question"] == "Capital?"
+    assert seen["rows"][0]["greedy_answer"] == "Paris"
+
+
+def test_p_true_scorer_needs_question_and_model() -> None:
+    assert p_true_zeroshot(Generation(answer="", token_logprobs=[], token_entropies=[])) is None
+    with pytest.raises(ValueError, match="question"):
+        p_true_zeroshot(fake_generation(math.log(0.9)))
+
+
+@pytest.mark.usefixtures("profiles")
+def test_end_to_end_p_true_with_smollm(profiles: Path) -> None:
+    """Real SmolLM2: generation, then p(True) on the same model, then calibration."""
+    require_local_model(MODEL_ID)
+    save_profile(make_profile(method="p_true_zeroshot", family="self_eval", cost=2.0), profiles / "tiny.json")
+    r = client.post("/uncertainty", json={"question": "What is the capital of France?", "model": "tiny"})
+    assert r.status_code == 200
+    assert r.json()["method"] == "p_true_zeroshot"
+    assert 0.0 <= r.json()["confidence"] <= 1.0
 
 
 def test_scorers_on_known_values() -> None:

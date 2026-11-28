@@ -9,9 +9,10 @@ profile was fitted on.
 generation into a raw uncertainty (higher = more uncertain).
 ``selector.profile.confidence`` then calibrates it.
 
-Only methods that need nothing beyond the greedy generation are supported.
-Methods that need extra model calls (p(True), semantic entropy, ...) are added
-when their library versions are available.
+Supported: the token baselines, which need nothing beyond the greedy generation,
+and zero-shot p(True), which needs one more forward pass of the same model
+(``methods/p_true_zeroshot.py``, probly's ``HFSelfEvaluator``). Methods that
+need sampled answers (semantic entropy, ...) are not served yet.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from common.generation import generate_answers, stop_at_newline_config
+from methods import p_true_zeroshot as plugin_p_true_zeroshot
 import torch
 
 from probly.representer.sampler.huggingface import load_model
@@ -43,11 +45,15 @@ class Generation:
         answer: Decoded answer text.
         token_logprobs: Log-probability of each scored token.
         token_entropies: Entropy (nats) of the next-token distribution at each scored step.
+        question: The question that was answered (needed by p(True)).
+        model_id: Hugging Face id of the model that answered (needed by p(True)).
     """
 
     answer: str
     token_logprobs: list[float]
     token_entropies: list[float]
+    question: str = ""
+    model_id: str = ""
 
 
 def likelihood_sum(gen: Generation) -> float:
@@ -100,14 +106,42 @@ def mean_token_entropy(gen: Generation) -> float | None:
     return sum(ents) / len(ents) if ents else None
 
 
-# Every definition below is checked against its plugin in methods/ by
-# test_scorers_match_the_plugins. There is no perplexity scorer: the plugin was removed
-# (it ranks exactly like likelihood_mean), so profiles use likelihood_mean instead.
+def p_true_zeroshot(gen: Generation) -> float | None:
+    """Zero-shot p(True): the same model judges its own answer (``methods/p_true_zeroshot.py``).
+
+    Calls the benchmark plugin on the model the API already loaded, so the prompt, the
+    A/B token groups and the failure rule are the ones the profile was calibrated on.
+
+    Args:
+        gen: The generation, with ``question`` and ``model_id`` filled by :func:`generate`.
+
+    Returns:
+        ``1 - p_true`` (1.0 if p(True) could not be computed, as in the plugin); None for an
+        empty answer, as for the other scorers.
+
+    Raises:
+        ValueError: If the generation has no question or model id.
+    """
+    if not gen.answer:
+        return None
+    if not gen.question or not gen.model_id:
+        msg = "p_true_zeroshot needs the question and the model id of the generation"
+        raise ValueError(msg)
+    model, tok, _ = _load(gen.model_id)
+    row = {"id": 0, "model": gen.model_id, "question": gen.question, "greedy_answer": gen.answer}
+    return float(plugin_p_true_zeroshot.score([row], model, tok)["uncertainty"][0])
+
+
+# Every token-baseline definition below is checked against its plugin in methods/ by
+# test_scorers_match_the_plugins; p_true_zeroshot calls its plugin directly.
+# There is no perplexity scorer: the plugin was removed (it ranks exactly like
+# likelihood_mean), so profiles use likelihood_mean instead.
 SCORERS: dict[str, Callable[[Generation], float | None]] = {
     "likelihood_sum": likelihood_sum,
     "likelihood_mean": likelihood_mean,
     "msp": msp,
     "mean_token_entropy": mean_token_entropy,
+    "p_true_zeroshot": p_true_zeroshot,
 }
 
 
@@ -151,4 +185,6 @@ def generate(model_id: str, question: str) -> Generation:
         answer=result["text"],
         token_logprobs=result["token_logprobs"],
         token_entropies=result["token_entropies"],
+        question=question,
+        model_id=model_id,
     )
