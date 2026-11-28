@@ -4,22 +4,13 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import pytest
+
 from probly.method.evidential.regression import evidential_regression
 from probly.predictor import Predictor
 
 
-def test_unknown_base_returns_self(dummy_predictor: Predictor) -> None:
-    """Tests that the base model is returned if no implementation is registered.
-
-    This uses the provided dummy_predictor fixture instead of a locally defined class.
-
-    Parameters:
-        dummy_predictor (Predictor): The generic predictor fixture supplied by pytest.
-    """
-    # Use the official fixture which adheres to the Predictor type.
-    base = dummy_predictor
-
-    transformed = evidential_regression(cast(Any, base))
-
-    # Assert that the function returned the exact same object instance.
-    assert transformed is base
+def test_base_without_a_linear_layer_raises(dummy_predictor: Predictor) -> None:
+    """A base in which no linear layer is found for the Normal-Inverse-Gamma head is rejected."""
+    with pytest.raises(ValueError, match="found no linear layer"):
+        evidential_regression(cast("Any", dummy_predictor))
