@@ -174,7 +174,7 @@ Every cached run (TriviaQA 200 / 1000, MMLU 200, five models incl. SmolLM2):
 | [docs/models_and_cost.md](docs/models_and_cost.md) | memory, seconds per question and the limits of a laptop |
 | [CONTRACT.md](CONTRACT.md) | score contract, pipeline files, profile format |
 | [demo/README.md](demo/README.md) | rebuilding the demo from the profiles |
-| [POSITIONING.md](POSITIONING.md) | how LLM-probly compares to LM-Polygraph |
+| [docs/positioning.md](docs/positioning.md) | how LLM-probly compares to LM-Polygraph |
 | [docs/decisions.md](docs/decisions.md) | scope and design decisions, with the PR behind each |
 | [docs/names.md](docs/names.md) | glossary from the old team codes to descriptive names |
 
