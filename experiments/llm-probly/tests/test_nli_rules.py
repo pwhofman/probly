@@ -6,6 +6,8 @@ from common.nli_matrix import RULES, as_partition, greedy_clusters, same_meaning
 import pytest
 import torch
 
+from probly.representer.semantic_clustering.huggingface import HFGreedySemanticClusterer
+
 CONTRADICTION, NEUTRAL, ENTAILMENT = 0, 1, 2  # probly's label order
 
 
@@ -50,3 +52,14 @@ def test_greedy_clusters_join_the_first_matching_cluster():
 def test_as_partition_ignores_order_and_ids():
     assert as_partition([[1, 3], [2]]) == as_partition([[2], [3, 1]])
     assert as_partition([[1, 2], [3]]) != as_partition([[1], [2, 3]])
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_probly_rule_clusters_like_the_library(seed):
+    """check_nli_cache's "probly" rule gives the same clusters as probly's greedy clusterer."""
+    generator = torch.Generator().manual_seed(seed)
+    n = 8
+    matrix = torch.softmax(torch.randn(n, n, 3, generator=generator) * 3, dim=-1)
+    ids = HFGreedySemanticClusterer.cluster_nli_matrix(matrix).tolist()
+    library = as_partition([[i for i in range(n) if ids[i] == c] for c in set(ids)])
+    assert as_partition(greedy_clusters(matrix, range(n), "probly")) == library

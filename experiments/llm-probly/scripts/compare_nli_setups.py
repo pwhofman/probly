@@ -40,7 +40,6 @@ from common.nli_matrix import (
     DEFAULT_NLI_MODEL,
     NLI_MODELS,
     QUESTIONS_PER_BATCH,
-    RULES,
     as_partition,
     compute_matrices,
     greedy_clusters,
@@ -61,6 +60,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "results" / "nli_setups"
 MODELS = ("qwen0.5b", "qwen1.5b")
 REFERENCE = "deberta-base"
+# The rules the agreement table reports (RULES in common/nli_matrix.py also has "lenient").
+TABLE_RULES = ("probly", "strict")
 
 
 @dataclass
@@ -151,7 +152,7 @@ def main(limit: int, *, reuse: bool = False) -> None:
                 result.seconds[model] = seconds
                 result.se[model], result.dse[model] = scores[:, 0], scores[:, 1]
                 result.matrices[model] = matrices
-            for rule in RULES:
+            for rule in TABLE_RULES:
                 decisions = [
                     same_meaning(result.matrices[lab["model"]][lab["id"]], lab["index_a"], lab["index_b"], rule)
                     for lab in labels
