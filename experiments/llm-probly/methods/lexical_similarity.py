@@ -1,4 +1,4 @@
-"""Lexical similarity between the sampled answers (BIG).
+"""Lexical similarity between the sampled answers.
 
 uncertainty = -mean ROUGE-L F1 over all pairs of the 10 sampled answers.
 If the samples use the same words, the model is consistent (low uncertainty).

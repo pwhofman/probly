@@ -1,4 +1,4 @@
-"""Tests for the sample-count curve and the early-stop rule (B2)."""
+"""Tests for the sample-count curve and the early-stop rule."""
 
 from __future__ import annotations
 

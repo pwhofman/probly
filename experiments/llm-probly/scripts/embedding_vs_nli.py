@@ -1,7 +1,7 @@
-"""Speed and AUROC of the embedding backend vs NLI clustering (B3).
+"""Speed and AUROC of the embedding backend vs NLI clustering.
 
 Reads the cached samples and the benchmark's NLI matrices (no LLM): the NLI setup of
-``common.nli_matrix.nli_settings()`` (deberta-large by default) from its A5 cache, computed and
+``common.nli_matrix.nli_settings()`` (deberta-large by default) from its NLI cache, computed and
 added to the cache for any question that is missing. Run from
 ``experiments/llm-probly``::
 
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 def tied(values: np.ndarray, tolerance: float = 1e-5) -> np.ndarray:
     """Make scores closer than ``tolerance`` exact ties before AUROC.
 
-    Same as ``common.sample_count.tied`` (B2, in review); switch to that import once B2 is merged.
+    Same as ``common.sample_count.tied``; switch to that import.
     """
     order = np.argsort(values, kind="stable")
     ranked = values[order]
@@ -73,7 +73,7 @@ def embedding_matrices(
 
 
 def nli_seconds(rows: list[dict]) -> float:
-    """Seconds per question of the benchmark's NLI path (current NLI settings, A2 + A3) on this machine."""
+    """Seconds per question of the benchmark's NLI path (current NLI settings, dedup and batching) on this machine."""
     from methods._se_common import get_clusterer  # noqa: PLC0415  (loads the NLI model)
 
     clusterer = get_clusterer()
@@ -84,7 +84,7 @@ def nli_seconds(rows: list[dict]) -> float:
 
 
 def benchmark_nli_matrices(rows: list[dict], data_file: Path) -> list[torch.Tensor]:
-    """NLI matrices of the benchmark's setup: from its A5 cache, computed (and cached) where missing."""
+    """NLI matrices of the benchmark's setup: from its NLI cache, computed (and cached) where missing."""
     from methods import _se_common  # noqa: PLC0415  (loads the NLI model only if something is missing)
 
     set_nli_cache_file(nli_cache_path(data_file, nli_settings()))
@@ -125,7 +125,7 @@ def to_markdown(model: str, run: str, record: dict) -> str:
         "",
         "| backend | seconds per question | speed-up |",
         "|---|---|---|",
-        f"| NLI ({record['nli_setup']}, A2 + A3) | {record['seconds_nli']:.3f} | 1x |",
+        f"| NLI ({record['nli_setup']}, dedup + batching) | {record['seconds_nli']:.3f} | 1x |",
         f"| embedding | {record['seconds_embedding']:.3f} | {speedup:.0f}x |",
         "",
         "## AUROC",

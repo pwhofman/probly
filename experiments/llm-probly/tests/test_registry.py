@@ -27,7 +27,7 @@ def test_every_plugin_file_is_registered():
 
 
 def test_values_match_the_d4_profile_schema():
-    # D4 (selector/profile.py) accepts exactly these values.
+    # The profile (selector/profile.py) accepts exactly these values.
     assert FAMILIES == ("agreement", "self_eval", "baseline", "hybrid")
     assert ACCESS_LEVELS == ("text_only", "logprobs", "white_box")
 
@@ -41,8 +41,8 @@ def test_cost_counts_greedy_samples_extra_calls_and_nli():
 
 
 def test_methods_that_need_the_model_are_self_evaluation_or_opt_in():
-    # decomposed SE (B4) generates clarifications and answers, so it needs the model; it is opt-in.
-    # cocoa_p_true (C5) is the one hybrid that needs it: it runs zero-shot p(True).
+    # decomposed SE generates clarifications and answers, so it needs the model; it is opt-in.
+    # cocoa_p_true is the one hybrid that needs it: it runs zero-shot p(True).
     assert {s.name for s in REGISTRY.values() if s.needs_model and not s.opt_in} == {
         "cocoa_p_true",
         "p_true_zeroshot",
@@ -63,8 +63,8 @@ def test_nli_methods_cost_one_more_than_their_llm_passes():
 
 
 def test_text_only_methods_match_f2():
-    # F2 runs exactly these through an OpenAI-compatible API (plus the random reference).
-    # The B1 graph measures need only the sample texts and the NLI matrix, like discrete SE.
+    # The text-only backend runs exactly these through an OpenAI-compatible API (plus the random reference).
+    # The graph measures need only the sample texts and the NLI matrix, like discrete SE.
     text_only = {s.name for s in candidates(access="text_only")}
     assert text_only == {
         "lexical_similarity",

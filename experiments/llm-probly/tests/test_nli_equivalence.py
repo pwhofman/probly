@@ -1,4 +1,4 @@
-"""E: the optimized NLI paths (A1 shared matrix, A2 dedup, A3 cross-question batches) equal the old path.
+"""The optimized NLI paths (A1 shared matrix, A2 dedup, A3 cross-question batches) equal the old path.
 
 The fast tests use a rule-based stand-in for the NLI model that goes through probly's real code
 (tokenizer and model replaced, everything after the logits unchanged): asymmetric labels,

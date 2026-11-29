@@ -1,8 +1,8 @@
-"""Decomposed semantic entropy (B4): total = aleatoric (ambiguous question) + epistemic (model does not know).
+"""Decomposed semantic entropy: total = aleatoric (ambiguous question) + epistemic (model does not know).
 
 The model rephrases each question 3 times (probly's ``HFQuestionClarifier``) and
 answers each rephrasing 5 times; all 15 answers are clustered by meaning with
-one NLI matrix (A1), and the entropy of the clusters is split as in Hou et al.
+one NLI matrix, and the entropy of the clusters is split as in Hou et al.
 (2024). See common/decomposed_se.py.
 
 uncertainty = total; the record also has ``aleatoric``, ``epistemic`` and
@@ -12,7 +12,7 @@ Opt-in (registry): about 20 generation passes per question, so a normal run
 skips it; run it with ``--methods decomposed_semantic_entropy``.
 
 The 15 answers are new on every run, so their matrices are computed directly with the
-benchmark's clusterer (``nli_settings()``) and never go into the persistent NLI cache (A5),
+benchmark's clusterer (``nli_settings()``) and never go into the persistent NLI cache,
 which holds the matrices of the cached samples, one per question id.
 """
 

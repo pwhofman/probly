@@ -1,4 +1,4 @@
-# qwen3b on 200 TriviaQA questions (BIG).
+# qwen3b on 200 TriviaQA questions.
 model: qwen3b         # short name from scripts/generate.py
 dataset: triviaqa
 n: 200                # number of questions

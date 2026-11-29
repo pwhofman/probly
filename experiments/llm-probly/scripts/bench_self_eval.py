@@ -1,4 +1,4 @@
-"""C1 before/after: seconds per question of the old p(True) code vs the library's batched evaluator.
+"""Self-evaluation before/after: seconds per question of the old p(True) code vs the library's batched evaluator.
 
 Runs both on the same questions of one cache and prints a Markdown table plus the largest score difference.
 Old = ``common.reflexive.p_true_details`` one prompt at a time (week 1). New = the plugins, which now use

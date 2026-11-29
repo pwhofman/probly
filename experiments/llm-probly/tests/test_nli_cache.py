@@ -1,4 +1,4 @@
-"""Tests for the persistent NLI cache (A5): reuse, invalidation and the runner."""
+"""Tests for the persistent NLI cache: reuse, invalidation and the runner."""
 
 from __future__ import annotations
 
@@ -189,7 +189,7 @@ def test_file_from_another_nli_setup_is_not_used(tmp_path):
 
 def test_old_file_without_fingerprints_is_recomputed(monkeypatch, cache_file):
     rows = rows_for_test()
-    save_nli_cache(  # a week-2 / A4 file: same setup, but nothing to check the answers against
+    save_nli_cache(  # a week-2 / NLI-setup file: same setup, but nothing to check the answers against
         cache_file,
         [torch.zeros((4, 4, 3)) for _ in rows],
         [r["id"] for r in rows],

@@ -1,4 +1,4 @@
-"""Graph measures of the sampled answers from the shared NLI matrix (B1).
+"""Graph measures of the sampled answers from the shared NLI matrix.
 
 The K sampled answers of a question are the nodes of a weighted graph. The weight
 of an edge is how strongly two answers agree. When the model is sure, all
@@ -9,7 +9,7 @@ following LM-Polygraph's estimators (``NumSemSets``, ``EigValLaplacian``,
 ``DegMat``, ``Eccentricity``; MIT-licensed like probly). Higher always means more
 uncertain.
 
-All four read the shared per-question NLI matrix (A1), so they need no extra NLI
+All four read the shared per-question NLI matrix, so they need no extra NLI
 call. Differences to LM-Polygraph:
 
 - Number of semantic sets counts the clusters of probly's greedy clusterer
