@@ -45,3 +45,15 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 | 28 Nov | Docstring examples that need a model download are literal blocks (`::`), not `>>>` with `# doctest: +SKIP`. | sphinx-codeautolink cannot match the trimmed doctest flags, and the strict docs build (`-W`) turned that into a failure on every PR. | #85 |
 | 28 Nov | Alexandru's week-3 f-branch PRs (#42, #45, #50, #55) are continued in #74, #77, #79 (his work kept or credited; #42's text goes into the README rewrite) and closed with a link once those are merged and he agrees. | The old branches conflict with main and would bring back problems already fixed (model download in the docs build, outdated positioning page, dead links). | #74, #77, #79 |
 | 27 Nov | Erim's remaining self-evaluation tasks (self-evaluation representer in probly, batched empirical p(True), coverage column, new verbalized-confidence prompt, hybrid scores) are taken over by Elif; his commits stay unchanged, fixes go on top. | This work was not in main at the end of week 3. | #46, #75, #54, #76, #82 |
+
+## Demo, docs and README
+
+| date | decision | why | where |
+|---|---|---|---|
+| 28 Nov | One demo generator: `demo/build_demo.py` builds the README block, demo page and cards from the profiles; the animation script moves into `demo/` and `build_demo.py --animation-run` calls it. | Two generators did different things (animation vs. selector view); one tool in one folder, with tests, and the profiles read through `selector.profile.load_profile` (one parser). | #79, #87, #121 |
+| 28 Nov | The LLM pipeline example is shown in the docs gallery but not executed, in its own folder `examples/llm_pipeline/`. | Executing it would download Qwen2.5-0.5B in every docs build; a README in upstream's `examples/llm/` would turn upstream's scripts into a gallery section. | #77 |
+| 28 Nov | The text-only backend (f2) is not merged; it is presented as a next step. | 1626 lines on an old base, conflicts in `_se_common.py`, and new methods in another task's area. | #41 |
+| 28 Nov | Notebook outputs are kept; only local `/Users/` paths are removed. Notebooks get descriptive names; the codes in their text stay as part of the record, the titles link `docs/names.md`. | The outputs are the only record of the week-1 results; re-running needs the models and data. | #93 |
+| 28 Nov | `archive/` is deleted. | Superseded week-1 scripts; git keeps the history; removes 51 role codes and two lint exclusions. | #78 |
+| 28 Nov | Role codes are replaced by descriptive names; `docs/names.md` is the one glossary. | Codes meant nothing to outside readers and some changed meaning between weeks. | #84, #86, #126, #127 *(PR open)* |
+| 28 Nov | The README becomes quickstart -> results -> methods -> how to add a method; details move into docs/. | 318 lines, partly outdated; the selector is the centerpiece and leads. | #116 *(PR open)* |
