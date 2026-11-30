@@ -1,8 +1,2 @@
-  origin/cleanup/t6-fresh-readme-fixes
-  origin/cleanup/t6-readme
-  origin/e1/cleanup
-  origin/e2/registry
+  origin/cleanup/t5-after-audit
   origin/f2-text-only-backend
-  origin/f3-demo
-  origin/f3-readme-section
-  origin/f4-example-docs

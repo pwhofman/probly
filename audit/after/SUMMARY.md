@@ -17,7 +17,7 @@ Before: audit/before/SUMMARY.md (commit 33cc81ac)
 | Role codes in .py and .md files (plan scope) | 277 | 0 (see notes) | role_codes.txt |
 | Role codes incl. archive/ and results/ | 378 | 98 | role_codes.txt |
 | Role codes in configs/*.yaml | 11 | 0 | - |
-| Open / stale merged branches | 12 / 33 | 8 / 51 (deletion pending) | branches_open.txt, branches_merged.txt |
+| | Open / stale merged branches | 12 / 33 | 1 / 0 (f2-text-only-backend, kept as next step) | branches_open.txt, branches_merged.txt |
 | p_true_empirical s/question (1.5B, TriviaQA 200) | 2.25 | 1.59 (10 model calls) | results/qwen1.5b/triviaqa_200/p_true_empirical.json |
 | README lines | 311 | 221 | readme_lines.txt |
 | Regression run (cache/NLI methods) | - | 28/28 identical | regression.txt |
@@ -35,8 +35,9 @@ Before: audit/before/SUMMARY.md (commit 33cc81ac)
 - Untested scripts: 9 of the 12 now have tests (85-100%), 3 were deleted (baseline_likelihood,
   compare_nli, make_readme_demo). generate.py, manual_check.py, c4_verbalized_prompt.py and
   hybrid_from_results.py are only partly covered (33-46%); full tests need a model (later).
-- Branches: squash-merged branches show as "not merged" in git. Merged branches are deleted with
-  the merger at the end.
+- Branches: Elif deleted the 51 merged branches and the closed f3/f4 branches on Day 3. Left:
+  f2-text-only-backend (#41, next step). branches_open.txt also lists this audit's own branch,
+  which is deleted once #135 is merged.
 - Regression: last run on f7046f9f (main after #72 and #73). #134 only renames labels in a check
   script, the API and their tests, so no method changed; the tests were re-run on c9b331ac.
 - CI: "LLM-probly Experiment Tests" is green on c9b331ac. "Pull Request Checks" failed on
