@@ -153,4 +153,4 @@ experiments/llm-probly/tests/test_verbalized.py                    14      0   1
 experiments/llm-probly/tests/test_verbalized_plugins.py           116      0   100%
 -----------------------------------------------------------------------------------
 TOTAL                                                            7986    759    90%
-488 passed, 2 skipped in 43.64s
+488 passed, 2 skipped in 44.30s
