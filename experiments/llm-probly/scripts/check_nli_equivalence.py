@@ -1,20 +1,20 @@
-"""The optimized NLI paths A1-A3 give the same semantic entropy as the old path, with the same NLI model.
+"""The optimized NLI paths give the same semantic entropy as the old path, with the same NLI model.
 
 The week-3 before / after table (docs/methods.md) compares week 2 (deberta-base) with week 3
 (deberta-large), so a change there can come from the NLI model as well as from the code. This
-script keeps the NLI model fixed and changes only the code path, on real answers. The path
-names are the week-3 names of the three NLI optimizations (shared matrix, dedup, cross-question
-batches; see docs/names.md), kept so the saved reports stay comparable:
+script keeps the NLI model fixed and changes only the code path, on real answers. The paths add
+the three NLI optimizations one at a time (shared matrix, dedup, cross-question batches):
 
-- ``old``:   probly's greedy clusterer as in week 2: one question at a time, every new answer is
-             compared with the first answer of each cluster found so far (lazy, no shared matrix).
-- ``A1``:    one full NLI matrix per question, every ordered pair, one question per model call.
-- ``A1+A2``: the same, but identical texts are scored only once.
-- ``A1-A3``: what the benchmark runs: identical texts once and the pairs of 16 questions in one
-             shared, length-sorted model batch.
+- ``old``:          probly's greedy clusterer as in week 2: one question at a time, every new answer
+                    is compared with the first answer of each cluster found so far (lazy, no shared
+                    matrix).
+- ``shared``:       one full NLI matrix per question, every ordered pair, one question per model call.
+- ``shared+dedup``: the same, but identical texts are scored only once.
+- ``batched``:      what the benchmark runs: identical texts once and the pairs of 16 questions in one
+                    shared, length-sorted model batch.
 
 For every path it reports the NLI pairs, the time, and whether clusters / SE / DSE equal ``old``.
-``A1`` vs ``A1-A3`` also gives the largest probability difference and label flips over all pairs
+``shared`` vs ``batched`` also gives the largest probability difference and label flips over all pairs
 that both scored (batching and padding can move the logits a little).
 
 Run from experiments/llm-probly (the NLI model must be downloadable or in the Hugging Face cache):
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_NLI_MODEL = "microsoft/deberta-base-mnli"
-PATHS = ("old", "A1", "A1+A2", "A1-A3")
+PATHS = ("old", "shared", "shared+dedup", "batched")
 SE_ATOL = 1e-5
 _ENTAILMENT = NLI_LABELS.index("entailment")
 
@@ -108,17 +108,17 @@ def run_paths(clusterer: HFGreedySemanticClusterer, rows: Sequence[dict]) -> dic
 
     start = time.perf_counter()
     matrices = [compute_matrices(clusterer, [r], deduplicate=False)[0] for r in rows]
-    matrix_path("A1", matrices, time.perf_counter() - start)
+    matrix_path("shared", matrices, time.perf_counter() - start)
 
     start = time.perf_counter()
     matrices = [compute_matrices(clusterer, [r], deduplicate=True)[0] for r in rows]
-    matrix_path("A1+A2", matrices, time.perf_counter() - start)
+    matrix_path("shared+dedup", matrices, time.perf_counter() - start)
 
     start = time.perf_counter()
     matrices = []
     for first in range(0, len(rows), QUESTIONS_PER_BATCH):
         matrices += compute_matrices(clusterer, rows[first : first + QUESTIONS_PER_BATCH], deduplicate=True)
-    matrix_path("A1-A3", matrices, time.perf_counter() - start)
+    matrix_path("batched", matrices, time.perf_counter() - start)
 
     for result in out.values():
         result["se_dse"] = [
@@ -134,8 +134,8 @@ def compare_matrices(
 
     Pairs of two different texts are scored by the model in both sets: for them the largest
     probability difference and the label flips are counted. Pairs of identical texts are scored by
-    the model only without deduplication (A2 sets them to entailment); for them it counts how often
-    ``reference`` does *not* say entailment, i.e. how often A2's shortcut differs from the model.
+    the model only without deduplication (dedup sets them to entailment); for them it counts how often
+    ``reference`` does *not* say entailment, i.e. how often the dedup shortcut differs from the model.
 
     Returns:
         ``max_prob_diff``, ``label_flips``, ``pairs`` (different texts), ``identical_pairs`` and
@@ -198,16 +198,17 @@ def write_report(path: Path, args: argparse.Namespace, device: str, table: list[
     lines += [
         "",
         (
-            f"A1 vs A1-A3 over {extra['pairs']} pairs of different texts: largest probability difference "
+            f"shared vs batched over {extra['pairs']} pairs of different texts: largest probability difference "
             f"{extra['max_prob_diff']:.1e}, label flips {extra['label_flips']}. Pairs of identical texts: "
-            f"{extra['identical_pairs']}, of which the model (A1) did not say entailment for "
-            f"{extra['identical_not_entailment']} (A2 sets them to entailment without asking the model)."
+            f"{extra['identical_pairs']}, of which the model (shared path) did not say entailment for "
+            f"{extra['identical_not_entailment']} (dedup sets them to entailment without asking the model)."
         ),
         "",
         "- `old`: week-2 lazy greedy clustering (only the pairs it needs, but per method and per question).",
-        "- `A1`: full matrix per question; costs more pairs than `old` alone, but SE, DSE and the graph",
+        "- `shared`: full matrix per question; costs more pairs than `old` alone, but SE, DSE and the graph",
         "  measures share it (one NLI pass instead of one per method).",
-        "- `A1+A2`: identical answers scored once. `A1-A3`: plus 16 questions per model batch (the benchmark).",
+        "- `shared+dedup`: identical answers scored once.",
+        "- `batched`: plus 16 questions per model batch (what the benchmark runs).",
         "- Times exclude loading the model; the model is warmed up before the first path.",
         "",
     ]
@@ -239,7 +240,7 @@ def main() -> None:
     groups = [question_texts(r) for r in rows]
     extra = {
         "n_questions": len(rows),
-        **compare_matrices(results["A1"]["matrices"], results["A1-A3"]["matrices"], groups),
+        **compare_matrices(results["shared"]["matrices"], results["batched"]["matrices"], groups),
     }
     expected_pairs = sum(nli_pair_count(r) for r in rows) / len(rows)
 
@@ -250,11 +251,11 @@ def main() -> None:
             f"max|dDSE| {r['max_dse_diff']:.1e}"
         )
     print(
-        f"A1 vs A1-A3: max prob diff {extra['max_prob_diff']:.1e}, label flips {extra['label_flips']} "
+        f"shared vs batched: max prob diff {extra['max_prob_diff']:.1e}, label flips {extra['label_flips']} "
         f"of {extra['pairs']} pairs; identical texts not entailment {extra['identical_not_entailment']} "
         f"of {extra['identical_pairs']}"
     )
-    print(f"(A1+A2 pairs per question expected from nli_pair_count: {expected_pairs:.1f})")
+    print(f"(shared+dedup pairs per question expected from nli_pair_count: {expected_pairs:.1f})")
 
     out = Path(args.out) if args.out else ROOT / f"results/{args.model}/triviaqa_200/analysis/nli_equivalence.md"
     write_report(out, args, device, table, extra)

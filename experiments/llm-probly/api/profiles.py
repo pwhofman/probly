@@ -1,7 +1,7 @@
-"""Find the saved D4 profile for a model.
+"""Find the saved selector profile for a model.
 
 The profile format and ``load_profile`` / ``confidence`` come from
-``selector.profile`` (D4). This module only decides which file to read.
+``selector.profile``. This module only decides which file to read.
 """
 
 from __future__ import annotations
