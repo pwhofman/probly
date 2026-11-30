@@ -1,4 +1,4 @@
-"""The optimized NLI paths (A1 shared matrix, A2 dedup, A3 cross-question batches) equal the old path.
+"""The optimized NLI paths (shared matrix, dedup, cross-question batches) equal the old path.
 
 The fast tests use a rule-based stand-in for the NLI model that goes through probly's real code
 (tokenizer and model replaced, everything after the logits unchanged): asymmetric labels,
@@ -115,12 +115,12 @@ def test_pair_counts_of_each_path() -> None:
     results = run_paths(RuleClusterer(), rows)
     full = sum(len(question_texts(r)) * (len(question_texts(r)) - 1) for r in rows)
     dedup = sum(nli_pair_count(r) for r in rows)
-    assert results["A1"]["pairs"] == full
-    assert results["A1+A2"]["pairs"] == results["A1-A3"]["pairs"] == dedup < full
+    assert results["shared"]["pairs"] == full
+    assert results["shared+dedup"]["pairs"] == results["batched"]["pairs"] == dedup < full
 
 
 def test_cross_question_batches_are_fuller() -> None:
-    """A3: with many small questions, one shared call fills the model batches."""
+    """Batching: with many small questions, one shared call fills the model batches."""
     rows = make_rows(16)
     one_by_one, shared = RuleClusterer(batch_size=32), RuleClusterer(batch_size=32)
     for row in rows:
@@ -135,7 +135,7 @@ def test_matrix_paths_are_identical_with_a_deterministic_model() -> None:
     rows = make_rows(20)
     results = run_paths(RuleClusterer(), rows)
     groups = [question_texts(r) for r in rows]
-    diff = compare_matrices(results["A1"]["matrices"], results["A1-A3"]["matrices"], groups)
+    diff = compare_matrices(results["shared"]["matrices"], results["batched"]["matrices"], groups)
     assert diff["pairs"] > 0
     assert diff["identical_pairs"] > 0
     assert diff["max_prob_diff"] == 0.0
@@ -154,7 +154,7 @@ def test_compare_matrices_counts_flips() -> None:
 
 
 def test_compare_matrices_checks_the_dedup_shortcut() -> None:
-    """Identical texts: A1 asked the model, A2 wrote entailment; a non-entailment answer is counted."""
+    """Identical texts: the shared path asked the model, dedup wrote entailment; a non-entailment answer is counted."""
     a = torch.full((2, 2, 3), float("nan"))
     b = a.clone()
     a[0, 1] = torch.tensor([0.1, 0.6, 0.3])  # the model says neutral for "Paris" vs "Paris"
@@ -179,6 +179,6 @@ def test_real_nli_model_on_real_answers() -> None:
         assert row["same_clusters"] == len(rows), row
         assert row["max_se_diff"] <= SE_ATOL, row
     groups = [question_texts(r) for r in rows]
-    diff = compare_matrices(results["A1"]["matrices"], results["A1-A3"]["matrices"], groups)
+    diff = compare_matrices(results["shared"]["matrices"], results["batched"]["matrices"], groups)
     assert diff["label_flips"] == diff["identical_not_entailment"] == 0
     assert diff["max_prob_diff"] < 1e-3

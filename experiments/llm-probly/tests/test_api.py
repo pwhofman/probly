@@ -39,7 +39,7 @@ from selector.profile import PROFILES_ROOT, Calibration, Family, MethodChoice, M
 MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
 QWEN_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 METRICS = Metrics(auroc=0.8, auroc_low=0.7, auroc_high=0.9, prr=0.6, prr_low=0.4, prr_high=0.8)
-D4_EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "profile_example_qwen1.5b.json"
+PROFILE_EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "profile_example_qwen1.5b.json"
 client = TestClient(app)
 
 
@@ -182,13 +182,11 @@ def test_invalid_requests_rejected(payload: dict) -> None:
     assert client.post("/uncertainty", json=payload).status_code == 422
 
 
-@pytest.mark.skipif(not D4_EXAMPLE.exists(), reason="D4 example profile not found")
+@pytest.mark.skipif(not PROFILE_EXAMPLE.exists(), reason="example profile not found")
 @pytest.mark.parametrize("model", ["qwen1.5b", "Qwen/Qwen2.5-1.5B-Instruct"])
-def test_real_d4_example_profile_is_found_and_served(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str
-) -> None:
-    """D's example profile (p_true_zeroshot, not calibrated, a probability) gives confidence = p(True)."""
-    shutil.copy(D4_EXAMPLE, tmp_path / "qwen1.5b.json")
+def test_real_example_profile_is_found_and_served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str) -> None:
+    """The example profile in docs/ (p_true_zeroshot, not calibrated, a probability) gives confidence = p(True)."""
+    shutil.copy(PROFILE_EXAMPLE, tmp_path / "qwen1.5b.json")
     monkeypatch.setenv("PROFILES_DIR", str(tmp_path))
     profile = find_profile(model)
     assert profile is not None
@@ -201,9 +199,9 @@ def test_real_d4_example_profile_is_found_and_served(
     assert r.json()["cost"] == 2.0
 
 
-@pytest.mark.skipif(not D4_EXAMPLE.exists(), reason="D4 example profile not found")
-def test_real_d4_example_profile_budget_is_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    shutil.copy(D4_EXAMPLE, tmp_path / "qwen1.5b.json")
+@pytest.mark.skipif(not PROFILE_EXAMPLE.exists(), reason="example profile not found")
+def test_real_example_profile_budget_is_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shutil.copy(PROFILE_EXAMPLE, tmp_path / "qwen1.5b.json")
     monkeypatch.setenv("PROFILES_DIR", str(tmp_path))
     r = client.post("/uncertainty", json={"question": "hi", "model": "qwen1.5b", "budget": 1.0})
     assert r.status_code == 422
