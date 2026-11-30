@@ -25,7 +25,7 @@ to use for your model, what that method costs, and what the confidence means.
 | Feature | Evidence |
 |---|---|
 | API that returns answer, chosen method, confidence and cost (`POST /uncertainty`) | [#39](https://github.com/elifkaracaa/probly/pull/39) *(open)* |
-| Demo and runnable example generated from the real profiles | [#77](https://github.com/elifkaracaa/probly/pull/77), [#79](https://github.com/elifkaracaa/probly/pull/79), [#121](https://github.com/elifkaracaa/probly/pull/121) *(open)* |
+| Demo and runnable example generated from the real profiles | [#77](https://github.com/elifkaracaa/probly/pull/77), [#79](https://github.com/elifkaracaa/probly/pull/79), [#121](https://github.com/elifkaracaa/probly/pull/121) |
 | Models behind an OpenAI-compatible API (text-only methods) | [#41](https://github.com/elifkaracaa/probly/pull/41) *(open)* |
 
 ## Where LM-Polygraph is ahead
