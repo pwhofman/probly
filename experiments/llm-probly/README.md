@@ -15,6 +15,9 @@ again.
 
 ## Quickstart
 
+You need git and [uv](https://docs.astral.sh/uv/); uv installs Python 3.13 if it is missing. The clone
+below uses SSH; without an SSH key, use `https://github.com/elifkaracaa/probly.git` instead.
+
 ```bash
 git clone git@github.com:elifkaracaa/probly.git
 cd probly
@@ -22,7 +25,8 @@ uv sync
 cd experiments/llm-probly
 ```
 
-The first `uv sync` installs torch and the other dependencies and takes a few minutes.
+The first `uv sync` installs all of probly's dependencies (about 200 packages, including torch and jax,
+a few GB) and takes a few minutes.
 All commands below run from `experiments/llm-probly`.
 
 **1. Look at the method chosen for a model** (no model download, reads the saved profile):
@@ -38,8 +42,9 @@ laptop CPU): generate an answer, score it, read the profile and print a calibrat
 uv run python ../../examples/llm_pipeline/llm_uncertainty_pipeline.py
 ```
 
-It opens a chart of the selector; close the window to continue. The Hugging Face warning about
-unauthenticated requests is harmless (set `HF_TOKEN` for faster downloads).
+At the end it opens a chart of the selector (on macOS it may open behind the terminal); close the window
+to finish. The Hugging Face warning about
+unauthenticated requests is harmless: no token is needed (`HF_TOKEN` only makes downloads faster).
 
 **3. Reproduce a benchmark run** (generate, label, score with every method, evaluate). Steps that are
 already done are skipped, so with the cached data in `data/` this only evaluates:
@@ -49,8 +54,11 @@ uv run python -m cli run --config configs/qwen1.5b_triviaqa_200.yaml
 uv run python -m cli compare --dataset triviaqa --n 200
 ```
 
+An empty cell in the comparison means the method was not run for that model (e.g. the graph measures
+on 3B and 7B).
+
 Plots and the full report over every run (Markdown + HTML, with cost and the cheapest method tied with
-the best): `uv run python -m cli plot --dataset triviaqa --n 200` and `uv run python -m cli report`.
+the best): `uv run python -m cli plot --dataset triviaqa --n 200` and `uv run python -m cli report` (the report evaluates every run and takes about 10 minutes).
 
 For long runs, keep the computer awake (macOS: put `caffeinate -i` in front of the command; Linux:
 `systemd-inhibit`; Windows: the power settings). Generation saves after every question and resumes.
