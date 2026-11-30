@@ -1,0 +1,4 @@
+211:    "experiments/llm-probly/notebooks",
+266:    "PERF401", # it's fine to have non-optimized code in notebooks
+327:    "notebooks",
+340:    "experiments/llm-probly/notebooks",

@@ -1,0 +1,53 @@
+experiments/llm-probly/cli.py:60:    from scripts import run_benchmark  # noqa: PLC0415 - keeps `cli methods` free of pandas/yaml
+experiments/llm-probly/common/data.py:45:    random.Random(seed).shuffle(indices)  # noqa: S311 (not used for security)
+experiments/llm-probly/common/data.py:96:    random.Random(seed).shuffle(indices)  # noqa: S311 (not used for security)
+experiments/llm-probly/common/decomposed_se.py:133:    from common.data import INSTRUCTION  # noqa: PLC0415  (loads datasets)
+experiments/llm-probly/common/decomposed_se.py:134:    from common.generation import stop_at_newline_config  # noqa: PLC0415  (loads transformers)
+experiments/llm-probly/common/decomposed_se.py:135:    from probly.representer.clarifier.huggingface import HFQuestionClarifier  # noqa: PLC0415
+experiments/llm-probly/common/decomposed_se.py:136:    from probly.representer.sampler.huggingface import HFTextGenerationSampler  # noqa: PLC0415
+experiments/llm-probly/common/hybrid.py:128:                raise ValueError(msg)  # noqa: TRY301 - one failure path for all reasons
+experiments/llm-probly/common/nli_matrix.py:169:    global _settings  # noqa: PLW0603 - one setting per process, set once by the runner
+experiments/llm-probly/common/nli_matrix.py:194:    global _cache_file  # noqa: PLW0603 - one cache file per process, set by the runner
+experiments/llm-probly/common/semantic_scores.py:155:    global _clusterer  # noqa: PLW0603
+experiments/llm-probly/common/semantic_scores.py:160:        from methods._se_common import get_clusterer  # noqa: PLC0415  (loads torch models)
+experiments/llm-probly/common/summary.py:207:    wide = long.pivot(index="method", columns="model", values=metric)[models]  # noqa: PD010 - one value per cell
+experiments/llm-probly/methods/_graph_common.py:30:    nli_seconds = _se_common._nli_seconds  # noqa: SLF001 - what building each matrix took, as in score_rows of SE
+experiments/llm-probly/methods/_graph_common.py:40:        except Exception:  # noqa: BLE001
+experiments/llm-probly/methods/_se_common.py:98:    global nli_pairs_scored  # noqa: PLW0603
+experiments/llm-probly/methods/_se_common.py:184:        except Exception:  # noqa: BLE001
+experiments/llm-probly/methods/decomposed_semantic_entropy.py:68:        except Exception:  # noqa: BLE001
+experiments/llm-probly/methods/dummy_random.py:23:    rng = random.Random(0)  # noqa: S311 - not security related; fixed seed, so the dummy result is the same every run
+experiments/llm-probly/scripts/build_nli_cache.py:22:from common.nli_matrix import (  # noqa: F401  (load_nli_cache: re-export)
+experiments/llm-probly/scripts/check_nli_cache.py:65:        ids = clusterer._cluster_row(samples).tolist()  # noqa: SLF001 - one semantic id per sample, same as SE uses
+experiments/llm-probly/scripts/check_nli_equivalence.py:68:        labels, probabilities = clusterer._predict_pair_labels, clusterer._predict_pair_probabilities  # noqa: SLF001 - wrap to count pairs
+experiments/llm-probly/scripts/check_nli_equivalence.py:78:        clusterer._predict_pair_labels = count_labels  # noqa: SLF001 - count pairs, probly has no hook
+experiments/llm-probly/scripts/check_nli_equivalence.py:79:        clusterer._predict_pair_probabilities = count_probabilities  # noqa: SLF001 - count pairs, probly has no hook
+experiments/llm-probly/scripts/check_nli_equivalence.py:102:    clusters = [clusterer._cluster_row(np.asarray(r["samples"], dtype=object)) for r in rows]  # noqa: SLF001 - the old lazy path
+experiments/llm-probly/scripts/check_nli_equivalence.py:235:    clusterer._cluster_row(np.asarray(["warm", "up"], dtype=object))  # noqa: SLF001  (first call is slow on mps)
+experiments/llm-probly/scripts/embedding_vs_nli.py:65:    from methods._se_common import get_clusterer  # noqa: PLC0415  (loads the NLI model)
+experiments/llm-probly/scripts/embedding_vs_nli.py:76:    from methods import _se_common  # noqa: PLC0415  (loads the NLI model only if something is missing)
+experiments/llm-probly/scripts/manual_check.py:50:    rng = random.Random(seed)  # noqa: S311 (not used for security)
+experiments/llm-probly/scripts/report.py:148:    if value is None or (isinstance(value, float) and value != value):  # noqa: PLR0124 - NaN check
+experiments/llm-probly/scripts/run_benchmark.py:114:    subprocess.run(command, cwd=ROOT, check=True)  # noqa: S603 - fixed module names; check=True stops on failure
+experiments/llm-probly/scripts/run_benchmark.py:200:    from scripts.generate import MODELS, PRECISIONS as TORCH_DTYPES  # noqa: PLC0415
+experiments/llm-probly/scripts/run_benchmark.py:202:    from probly.representer.sampler.huggingface import load_model  # noqa: PLC0415
+experiments/llm-probly/tests/test_embedding_backend.py:105:def test_an_embedding_run_never_writes_into_or_reads_from_the_nli_cache(fresh_state, tmp_path):  # noqa: ARG001
+experiments/llm-probly/tests/test_embedding_backend.py:123:    assert all(_se_common.matrix_key(row) not in _se_common._matrices for row in rows)  # noqa: SLF001
+experiments/llm-probly/tests/test_embedding_backend.py:127:def test_plugins_compute_embedding_matrices_with_the_settings_threshold(fresh_state):  # noqa: ARG001
+experiments/llm-probly/tests/test_generation.py:13:from common.generation import generate_answers, stop_at_newline_config  # noqa: E402
+experiments/llm-probly/tests/test_generation.py:15:from probly.representer.sampler.huggingface import HFTextGenerationSampler  # noqa: E402
+experiments/llm-probly/tests/test_generation.py:24:    backend = tokenizers.Tokenizer(tokenizers.models.WordLevel(vocab=vocab, unk_token="a"))  # noqa: S106
+experiments/llm-probly/tests/test_generation.py:28:        pad_token="<pad>",  # noqa: S106
+experiments/llm-probly/tests/test_generation.py:29:        eos_token="<eos>",  # noqa: S106
+experiments/llm-probly/tests/test_mmlu.py:56:    from scripts.generate import INSTRUCTION, build_prompt  # noqa: PLC0415
+experiments/llm-probly/tests/test_nli_equivalence.py:80:    rng = random.Random(seed)  # noqa: S311  (test data, not crypto)
+experiments/llm-probly/tests/test_p_true_plugins.py:45:    def factory(self, model: object, tok: object, **kwargs: Any) -> StubEvaluator:  # noqa: ANN401
+experiments/llm-probly/tests/test_p_true_plugins.py:49:    def evaluate(self, *args: Any) -> SimpleNamespace:  # noqa: ANN401
+experiments/llm-probly/tests/test_selector_evaluate.py:60:    def load(model: str, dataset: str = "triviaqa", n: int = 200) -> ScoreTable:  # noqa: ARG001
+experiments/llm-probly/tests/test_self_eval_equivalence.py:17:from common import reflexive  # noqa: E402
+experiments/llm-probly/tests/test_self_eval_equivalence.py:18:from common.data import load_data  # noqa: E402
+experiments/llm-probly/tests/test_self_eval_equivalence.py:19:from methods import p_true_brainstorm, p_true_zeroshot  # noqa: E402
+experiments/llm-probly/tests/test_self_eval_equivalence.py:21:from probly.representer.sampler.huggingface import load_model  # noqa: E402
+experiments/llm-probly/tests/test_verbalized_plugins.py:37:    instances: list[StubSampler] = []  # noqa: RUF012
+experiments/llm-probly/tests/test_verbalized_plugins.py:39:    def __init__(self, model: object, tok: object, **kwargs: Any) -> None:  # noqa: ANN401
+experiments/llm-probly/tests/test_verbalized_plugins.py:132:    def factory(self, model: object, tok: object, **kwargs: Any) -> StubJudge:  # noqa: ANN401
