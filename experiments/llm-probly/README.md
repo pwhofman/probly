@@ -62,7 +62,7 @@ TriviaQA, 200 questions, Qwen2.5 0.5B to 7B. Full tables (AUROC, PRR, AURC, ECE,
 | model | accuracy | chosen method | why | calibration | held-out ECE |
 |---|---|---|---|---|---|
 | Qwen2.5-0.5B | 0.190 | likelihood_mean | tied with the best (eccentricity), 12x cheaper | Platt | 0.091 |
-| Qwen2.5-1.5B | 0.375 | likelihood_mean | tied with the best (p_true_zeroshot), 2x cheaper | Platt | 0.095 |
+| Qwen2.5-1.5B | 0.375 | likelihood_mean | tied with the best (cocoa_p_true), 13x cheaper | Platt | 0.095 |
 | Qwen2.5-3B | 0.485 | p_true_zeroshot | best; every cheaper method is significantly worse | isotonic | 0.219 -> 0.103 |
 | Qwen2.5-7B | 0.590 | mean_token_entropy | tied with the best (p_true_zeroshot), 2x cheaper | Platt | 0.126 |
 

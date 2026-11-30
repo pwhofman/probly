@@ -23,7 +23,7 @@ Run it (from `experiments/llm-probly`):
 | model | chosen | why | calibration | held-out ECE |
 |---|---|---|---|---|
 | qwen0.5b | likelihood_mean | tied with the best (eccentricity), 12x cheaper | Platt | 0.091 |
-| qwen1.5b | likelihood_mean | tied with the best (p_true_zeroshot), 2x cheaper | Platt | 0.095 |
+| qwen1.5b | likelihood_mean | tied with the best (cocoa_p_true), 13x cheaper | Platt | 0.095 |
 | qwen3b | p_true_zeroshot | best; every cheaper method is significantly worse | isotonic | 0.219 → 0.103 |
 | qwen7b | mean_token_entropy | tied with the best (p_true_zeroshot), 2x cheaper | Platt | 0.126 |
 
