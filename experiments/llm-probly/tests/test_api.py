@@ -34,7 +34,7 @@ from methods import (
     mean_token_entropy as plugin_mean_token_entropy,
     msp as plugin_msp,
 )
-from selector.profile import PROFILES_ROOT, Calibration, MethodChoice, Metrics, Profile, save_profile
+from selector.profile import PROFILES_ROOT, Calibration, Family, MethodChoice, Metrics, Profile, save_profile
 
 MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
 QWEN_ID = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -44,7 +44,11 @@ client = TestClient(app)
 
 
 def make_profile(
-    name: str = "tiny", method: str = "likelihood_mean", cost: float = 1.0, family: str = "baseline", **changes: object
+    name: str = "tiny",
+    method: str = "likelihood_mean",
+    cost: float = 1.0,
+    family: Family = "baseline",
+    **changes: object,
 ) -> Profile:
     """A valid profile for SmolLM2 135M; keyword arguments replace fields."""
     fields: dict[str, Any] = {
