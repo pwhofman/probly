@@ -1,4 +1,4 @@
-"""SELF second task: test SAMPLE's NLI cache against probly's clusterer.
+"""Test the NLI cache of the sampled answers against probly's clusterer.
 
 For every question, cluster the samples twice:
 1. with probly's HFGreedySemanticClusterer (runs the NLI model), and

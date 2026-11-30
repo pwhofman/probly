@@ -1,12 +1,12 @@
-"""Decomposed semantic entropy through input clarification (B4).
+"""Decomposed semantic entropy through input clarification.
 
 Following Hou et al. (2024, "Decomposing Uncertainty for Large Language Models
 through Input Clarification Ensembling", https://arxiv.org/abs/2311.08718):
 
 1. The model rephrases the question ``C`` times (probly's ``HFQuestionClarifier``).
 2. For every clarification the model answers ``K`` times.
-3. All ``C * K`` answers are clustered by meaning together (one shared NLI matrix,
-   A1), so every clarification gets a distribution over the same clusters.
+3. All ``C * K`` answers are clustered by meaning together (one shared NLI
+   matrix), so every clarification gets a distribution over the same clusters.
 
 With ``p_c`` the cluster distribution of clarification ``c`` and ``p`` their mean:
 

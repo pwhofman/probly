@@ -1,4 +1,4 @@
-"""One call from sampled answers to every semantic uncertainty score (B5).
+"""One call from sampled answers to every semantic uncertainty score.
 
 The benchmark plugins read a cache of 200 or 1000 questions. This module is for
 a user who has their own question and a handful of sampled answers and wants
@@ -13,7 +13,7 @@ the scores now::
     scores["semantic_entropy"], scores["num_semantic_sets"]
 
 Every score is an uncertainty: higher means less consistent samples. One NLI
-matrix is computed per question (A1) and shared by all scores, so the extra
+matrix is computed per question and shared by all scores, so the extra
 scores cost no extra NLI call. See docs/semantic_methods.md for what each
 score means and a runnable example.
 """
@@ -181,7 +181,7 @@ def semantic_scores_many(
             judged; default: the first sample) and ``question`` (the question text).
         clusterer: NLI clusterer; default: the benchmark's, see :func:`default_clusterer`.
         use_question: Put each item's ``question`` in front of every answer before NLI, as the
-            benchmark's ``nli_use_question`` (A4). None: the benchmark's setting
+            benchmark's ``nli_use_question``. None: the benchmark's setting
             (``nli_settings().use_question``, False by default).
         log_every: Questions whose NLI pairs share one model batch; progress is logged after each batch.
 
@@ -255,7 +255,7 @@ def semantic_scores(
         answer: The answer being judged (e.g. the greedy answer). Default: the
             first sample. The scores themselves compare the samples only.
         question: The question text. Used only when ``use_question`` is on.
-        use_question: Put ``question`` in front of every answer before NLI (A4's ``nli_use_question``;
+        use_question: Put ``question`` in front of every answer before NLI (the benchmark's ``nli_use_question``;
             helps when short answers like "1969" only make sense with the question). None: the
             benchmark's setting (``nli_settings().use_question``, False by default).
         clusterer: NLI clusterer; default: the benchmark's, see :func:`default_clusterer`.

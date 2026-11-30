@@ -199,7 +199,7 @@ _SPECS = (
         uses_nli=True,
         note="1 - share of the samples with the same meaning as the greedy answer",
     ),
-    # --- hybrid: confidence x consistency (C5, CoCoA) -----------------------------------------
+    # --- hybrid: confidence x consistency (CoCoA) -----------------------------------------
     # Both read the shared NLI matrix, so next to SE they add no NLI pass.
     MethodSpec(
         "cocoa_msp",

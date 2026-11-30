@@ -1,4 +1,4 @@
-"""Shared pairwise NLI matrix per question (A1).
+"""Shared pairwise NLI matrix per question.
 
 One matrix per question holds the NLI probabilities for every ordered pair of
 ``[greedy_answer, sample_1, ..., sample_K]``. Semantic entropy, discrete semantic
@@ -10,7 +10,7 @@ The matrix itself comes from probly
 entailment). This module only adds what the experiments need on top: which texts
 go in, SE / discrete SE from a matrix, and the ``.nli.npz`` cache file format.
 
-The cache is persistent (A5): the runner reads it before computing anything and writes new
+The cache is persistent: the runner reads it before computing anything and writes new
 matrices back, so a second run of SE / DSE on the same data does no NLI work. One file per
 data cache and NLI setup, named by :func:`nli_cache_path`::
 
@@ -29,7 +29,7 @@ Cache file format (version 2; version 1 files load too, but have no fingerprints
     labels                str     (3,)              order of the last axis of ``nli`` in the file
     nli_model             str     ()                Hugging Face name of the NLI model
     use_question          bool    ()                True if the question was put in front of each text
-    deduplicate           bool    ()                True if identical texts were scored once (A2); missing = False
+    deduplicate           bool    ()                True if identical texts were scored once; missing = False
     seconds_per_question  float   ()                NLI time when the file was built
     fingerprints          str     (N,)              per question, see matrix_fingerprint (version 2)
 
@@ -69,9 +69,9 @@ FILE_LABELS = ("entail", "neutral", "contradict")
 
 
 NLI_MODELS = {"deberta-base": "microsoft/deberta-base-mnli", "deberta-large": "microsoft/deberta-large-mnli"}
-"""Short names of the NLI models compared in A4 (any Hugging Face NLI model name works too)."""
+"""Short names of the NLI models compared for the NLI setup (any Hugging Face NLI model name works too)."""
 DEFAULT_NLI_MODEL = "deberta-large"
-"""Default NLI model of the experiments (A4, see docs/methods.md "NLI setup").
+"""Default NLI model of the experiments (see docs/methods.md "NLI setup").
 
 On 80 hand-labelled answer pairs deberta-large agrees best with the human labels (0.971 vs 0.937 for
 deberta-base, weighted), while SE / DSE AUROC stays the same within noise; it is about 3x slower, a
@@ -80,7 +80,7 @@ cost that is paid once per cache. probly's library default stays deberta-base.
 
 
 BACKENDS = ("nli", "embedding")
-"""How answers are compared: ``nli`` (cross-encoder, default) or ``embedding`` (cosine similarity, B3)."""
+"""How answers are compared: ``nli`` (cross-encoder, default) or ``embedding`` (cosine similarity)."""
 
 
 @dataclass(frozen=True)
@@ -92,8 +92,8 @@ class NliSettings:
 
     Attributes:
         model: NLI model: short name from ``NLI_MODELS`` or a Hugging Face model name.
-        use_question: Put the question in front of every answer before NLI (A4: no clear gain, 2x slower).
-        backend: ``"nli"`` or ``"embedding"`` (B3: sentence embeddings instead of the NLI model).
+        use_question: Put the question in front of every answer before NLI (no clear gain, 2x slower).
+        backend: ``"nli"`` or ``"embedding"`` (sentence embeddings instead of the NLI model).
         embedding_model: Sentence-transformers model of the embedding backend.
         threshold: Cosine similarity above which two answers are equivalent (embedding backend only).
     """
@@ -220,7 +220,7 @@ def question_texts(row: dict) -> list[str]:
 
 
 QUESTIONS_PER_BATCH = 16
-"""Questions whose NLI pairs share model batches (A3); a question has at most 110 pairs."""
+"""Questions whose NLI pairs share model batches; a question has at most 110 pairs."""
 
 
 def pick_device() -> str:
@@ -284,13 +284,13 @@ def compute_matrices(
     use_question: bool = False,
     deduplicate: bool = True,
 ) -> list[torch.Tensor]:
-    """Compute the NLI matrices of several questions in shared model batches (A3).
+    """Compute the NLI matrices of several questions in shared model batches.
 
     Args:
         clusterer: probly semantic clusterer that holds the NLI model.
         rows: Rows of the data cache.
         use_question: If True, the question is put in front of every text.
-        deduplicate: If True, identical texts of a question are sent to the NLI model only once (A2).
+        deduplicate: If True, identical texts of a question are sent to the NLI model only once.
 
     Returns:
         One ``(K+1, K+1, 3)`` tensor per row in probly's label order (``NLI_LABELS``).
@@ -366,7 +366,7 @@ def sample_block(matrix: torch.Tensor) -> torch.Tensor:
 
 
 def cluster_shares(matrix: torch.Tensor) -> tuple[float, float]:
-    """How concentrated the samples are, from one question matrix (features for the selector, D2).
+    """How concentrated the samples are, from one question matrix (features for the selector's method combination).
 
     Uses the same greedy clustering rule as semantic entropy.
 

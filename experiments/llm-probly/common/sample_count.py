@@ -1,4 +1,4 @@
-"""Sample-count optimization for the semantic methods (B2).
+"""Sample-count optimization for the semantic methods.
 
 Generation is the most expensive step of the semantic methods: every question
 needs K sampled answers. This module answers two questions from the cache only,
@@ -13,7 +13,7 @@ without new generations and without new NLI calls:
 Scores are passed through :func:`tied` before AUROC / PRR, so values that differ
 only by float noise count as exact ties.
 
-Every subset reads its NLI labels from the shared per-question matrix (A1), so a
+Every subset reads its NLI labels from the shared per-question matrix, so a
 subset of samples gives exactly the clusters the clusterer would give on those
 samples alone.
 """

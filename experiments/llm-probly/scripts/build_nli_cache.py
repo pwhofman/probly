@@ -94,7 +94,7 @@ if __name__ == "__main__":
     ap.add_argument("--nli-model", default=DEFAULT_NLI_MODEL, help=f"short name {sorted(NLI_MODELS)} or HF name")
     ap.add_argument("--out", default=None, help="default: <cache>.nli.npz for deberta-base, else <cache>.nli.<tag>.npz")
     ap.add_argument("--use-question", action="store_true")
-    ap.add_argument("--no-dedup", action="store_true", help="also send identical texts to the NLI model (A2 off)")
+    ap.add_argument("--no-dedup", action="store_true", help="also send identical texts to the NLI model (no dedup)")
     ap.add_argument("--dtype", choices=["float32", "float16"], default="float32", help="float16 only on a GPU")
     ap.add_argument(
         "--questions-per-batch", type=int, default=QUESTIONS_PER_BATCH, help="1 = no batching across questions"

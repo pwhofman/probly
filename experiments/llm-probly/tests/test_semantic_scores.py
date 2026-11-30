@@ -1,4 +1,4 @@
-"""Tests for the one-call semantic helper and its docs page (B5)."""
+"""Tests for the one-call semantic helper and its docs page."""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def test_helper_gives_the_benchmark_scores(model):
 
     for name in SCORES:
         record = json.loads((results / f"{name}.json").read_text())
-        tag = record.get("nli", "deberta-base")  # records from before A4 have no tag
+        tag = record.get("nli", "deberta-base")  # records from before the NLI-setup change have no tag
         if name == "lexical_similarity":  # no NLI; any cache gives the same score
             tag = "deberta-base"
         settings = NliSettings(model=tag.removesuffix("+question"), use_question=tag.endswith("+question"))

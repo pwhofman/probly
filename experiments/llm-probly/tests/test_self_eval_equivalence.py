@@ -1,4 +1,4 @@
-"""C1 equivalence: the library's batched self-evaluation gives the old plugin scores.
+"""Equivalence: the library's batched self-evaluation gives the old plugin scores.
 
 Compares the new plugins (probly ``HFSelfEvaluator``, batched with left padding) with the week-1 code in
 ``common/reflexive.py`` (one prompt at a time) on the 5-question cache of Qwen2.5-0.5B. The model must be in

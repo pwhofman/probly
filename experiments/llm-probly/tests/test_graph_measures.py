@@ -1,4 +1,4 @@
-"""Tests for the graph measures (B1) on hand-made matrices and on the week-2 caches."""
+"""Tests for the graph measures on hand-made matrices and on the week-2 caches."""
 
 from __future__ import annotations
 

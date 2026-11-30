@@ -1,4 +1,4 @@
-# qwen7b on 200 TriviaQA questions (BIG, COULD).
+# qwen7b on 200 TriviaQA questions.
 # float16, not float32 like the other sizes: 7B in float32 needs ~30 GB and does not fit the 24 GB MacBook Air.
 model: qwen7b         # short name from scripts/generate.py
 dataset: triviaqa

@@ -1,4 +1,4 @@
-"""Hybrid scores: a confidence signal times the consistency of the samples (C5, CoCoA).
+"""Hybrid scores: a confidence signal times the consistency of the samples (CoCoA).
 
 Confidence methods (MSP, p(True)) look at one answer only: how sure the model is about
 *this* answer. Agreement methods look only at whether the samples agree with each other.
@@ -13,7 +13,7 @@ MSP, ``1 - p(True)`` for p(True)) and ``s`` is the similarity of the greedy answ
 of the K samples. A confident answer that the samples contradict, and an answer that the
 samples repeat but the model finds unlikely, both get a high score.
 
-The similarity is read from the shared per-question NLI matrix (A1/A5), so a hybrid score
+The similarity is read from the shared per-question NLI matrix (or its cache), so a hybrid score
 needs no extra NLI call: ``s(a, b)`` is the mean of the entailment probabilities ``a -> b``
 and ``b -> a``. The paper uses a cross-encoder similarity instead; NLI entailment keeps the
 score on the matrix every semantic method already reads.

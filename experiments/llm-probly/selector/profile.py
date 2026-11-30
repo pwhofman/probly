@@ -1,7 +1,7 @@
-"""D4: the per-model profile, the selector's result as one JSON file.
+"""The per-model profile, the selector's result as one JSON file.
 
-The selector (D1-D3) runs once per model and writes ``profiles/<model>.json``.
-The API (F1) and the demo (F3) only read this file; they never run the selector.
+The selector runs once per model and writes ``profiles/<model>.json``.
+The API and the demo only read this file; they never run the selector.
 The full field list is documented in CONTRACT.md, section "Profile".
 
 Run from ``experiments/llm-probly`` to check a saved profile::
@@ -28,7 +28,7 @@ SCHEMA_VERSION = 1
 PROFILES_ROOT = Path(__file__).resolve().parent.parent / "profiles"
 
 Family = Literal["agreement", "self_eval", "baseline", "hybrid"]
-# Same values as E2's method registry (common/registry.py); tests/test_registry.py checks they agree.
+# Same values as the method registry (common/registry.py); tests/test_registry.py checks they agree.
 Access = Literal["text_only", "logprobs", "white_box"]
 CalibrationType = Literal["none", "platt", "isotonic"]
 
@@ -55,7 +55,7 @@ class MethodChoice:
 
     Attributes:
         name: Method name, same as its plugin and result file (e.g. ``"p_true_zeroshot"``),
-            or ``"stack"`` when D2's combination was chosen.
+            or ``"stack"`` when the method combination was chosen.
         family: Method family, as declared in the plugin (CONTRACT.md).
         access: What the method needs from the model (``common/registry.py``).
         cost: Generation passes per question, greedy answer included (``common/registry.py``).
@@ -74,7 +74,7 @@ class MethodChoice:
 
 @dataclass
 class Calibration:
-    """Maps the method's raw uncertainty to a confidence in [0, 1] (D3).
+    """Maps the method's raw uncertainty to a confidence in [0, 1].
 
     Attributes:
         type: ``"none"`` (not calibrated yet), ``"platt"`` or ``"isotonic"``.

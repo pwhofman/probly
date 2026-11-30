@@ -1,4 +1,4 @@
-"""Shared helper for the baselines that only read the cache (BIG).
+"""Shared helper for the baselines that only read the cache.
 
 Not a plugin (the runner skips files that start with "_").
 """

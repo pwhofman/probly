@@ -1,4 +1,4 @@
-"""Tests for the cluster-share features (D2): largest cluster share and greedy cluster share."""
+"""Tests for the cluster-share features: largest cluster share and greedy cluster share."""
 
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
-"""Build the cocoa_p_true record from a saved p_true_zeroshot record, without the LLM (C5).
+"""Build the cocoa_p_true record from a saved p_true_zeroshot record, without the LLM.
 
 The plugin ``methods/cocoa_p_true.py`` runs zero-shot p(True) itself, which needs the model.
 For runs where ``results/<model>/<dataset>_<n>/p_true_zeroshot.json`` already exists, this
-script reads it and the run's NLI cache (A5) and writes the same record with
+script reads it and the run's NLI cache and writes the same record with
 ``common.hybrid.cocoa_record`` (the function the plugin uses). Run from ``experiments/llm-probly``::
 
     uv run python -m scripts.hybrid_from_results --runs qwen0.5b/triviaqa_200 qwen7b/triviaqa_200

@@ -1,4 +1,4 @@
-"""Tests for the hybrid CoCoA scores (C5) on hand-made matrices and the two plugins."""
+"""Tests for the hybrid CoCoA scores on hand-made matrices and the two plugins."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
-"""Sample-count curve and early-stop rule for the semantic methods (B2).
+"""Sample-count curve and early-stop rule for the semantic methods.
 
 Reads only the caches: ``data/<model>/<dataset>_<n>.jsonl`` and the persistent NLI cache of the
-chosen NLI setup (A5, ``nli_cache_path``; deberta-large by default), so it needs no LLM and no NLI
+chosen NLI setup (``nli_cache_path``; deberta-large by default), so it needs no LLM and no NLI
 model. Every question's matrix must be in that cache with a matching fingerprint; if not, run the
 benchmark on the config first, which fills the cache. Run from ``experiments/llm-probly``::
 
@@ -50,7 +50,7 @@ LABELS = {
 
 
 def load_model(model: str, dataset: str, n: int, settings: NliSettings) -> tuple[list[dict], list, np.ndarray]:
-    """Rows, NLI matrices and correctness labels of one model, from the persistent NLI cache (A5).
+    """Rows, NLI matrices and correctness labels of one model, from the persistent NLI cache.
 
     Raises:
         ValueError: If a question has no matrix with a matching fingerprint in the cache.
@@ -193,7 +193,7 @@ def main() -> None:
     ap.add_argument("--draws", type=int, default=20, help="random subsets per K")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--checks", type=int, nargs="+", default=[2, 3, 4, 5], help="early-stop check points")
-    ap.add_argument("--nli-model", default=DEFAULT_NLI_MODEL, help="NLI setup whose cache is read (A4)")
+    ap.add_argument("--nli-model", default=DEFAULT_NLI_MODEL, help="NLI setup whose cache is read")
     ap.add_argument("--nli-use-question", action="store_true", help="read the cache made with the question in front")
     a = ap.parse_args()
     settings = NliSettings(model=a.nli_model, use_question=a.nli_use_question)
