@@ -1,6 +1,6 @@
 """Shared code for the semantic-entropy plugins (SE and discrete SE).
 
-Both plugins read the same per-question NLI matrix (A1). The matrix is computed
+Both plugins read the same per-question NLI matrix. The matrix is computed
 once per question and kept in memory, so when the runner calls
 ``semantic_entropy`` and then ``discrete_semantic_entropy`` in the same process,
 the NLI model runs only for the first one.
@@ -8,11 +8,11 @@ the NLI model runs only for the first one.
 Which NLI model is used, and whether the question goes in front of each answer, comes from
 ``common.nli_matrix.nli_settings()`` (default deberta-large, answers only; the runner sets it
 from the config keys ``nli_model`` and ``nli_use_question``). The same settings can switch to the
-embedding backend (B3, ``--semantic-backend embedding``): its matrices have their own tag, cache
+embedding backend (``--semantic-backend embedding``): its matrices have their own tag, cache
 file and fingerprints, so they never mix with NLI matrices. Each record says which setup it used
 in its ``nli`` field.
 
-The matrices are also kept on disk (A5): when the runner has set a cache file
+The matrices are also kept on disk: when the runner has set a cache file
 (``common.nli_matrix.set_nli_cache_file``), matrices whose fingerprint matches are read from it,
 only the missing or changed questions go to the NLI model, and the file is updated. A second run
 on the same data therefore does no NLI work (``nli_pairs_per_question`` is 0).
@@ -61,7 +61,7 @@ nli_pairs_scored = 0
 
 
 def get_clusterer() -> HFGreedySemanticClusterer:
-    """Load the clusterer of the current settings once per process (NLI model or, B3, embeddings)."""
+    """Load the clusterer of the current settings once per process (NLI model or embeddings)."""
     settings = nli_settings()
     name = settings.hf_name
     if name not in _clusterers:

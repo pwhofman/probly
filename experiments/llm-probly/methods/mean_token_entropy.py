@@ -1,4 +1,4 @@
-"""Mean token entropy baseline (BIG).
+"""Mean token entropy baseline.
 
 uncertainty = mean entropy of the model's next-token distribution over the
 tokens of the greedy answer (cache v2 field greedy_token_entropies).

@@ -1,4 +1,4 @@
-"""Degree matrix (B1): how weakly the samples agree with each other on average.
+"""Degree matrix: how weakly the samples agree with each other on average.
 
 uncertainty = 1 - mean degree / K, with the degree of a sample the sum of its
 NLI similarities to all samples. Follows LM-Polygraph's DegMat (NLI score,

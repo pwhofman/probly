@@ -1,4 +1,4 @@
-"""Tests for the shared NLI matrix (A1): equivalence with the old SE path, file format, sharing."""
+"""Tests for the shared NLI matrix: equivalence with the old SE path, file format, sharing."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def test_se_from_cached_matrix_equals_old_results(model):
 
 @pytest.mark.parametrize("model", ["qwen0.5b", "qwen1.5b"])
 def test_deduplicated_matrix_gives_the_same_se(model: str) -> None:
-    """A2: scoring each distinct text once (identical pairs = entailment) keeps SE / DSE unchanged."""
+    """Dedup: scoring each distinct text once (identical pairs = entailment) keeps SE / DSE unchanged."""
     rows, cache, se_record, dse_record = stored_results_and_their_cache(model)
     old_se, old_dse = se_record["uncertainty"], dse_record["uncertainty"]
 

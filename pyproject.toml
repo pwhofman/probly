@@ -153,6 +153,11 @@ dev = [
     { include-group = "all_ml" },
     { include-group = "benchmark" },
 ]
+api = [
+    "fastapi>=0.165.0",
+    "httpx>=0.28.1",
+    "uvicorn>=0.54.0",
+]
 
 [tool.uv.dependency-groups]
 docs = { requires-python = ">=3.13,<3.15" }
@@ -203,12 +208,7 @@ exclude = [
     "experiments/river_uncertainty",
     "experiments/rl_uncertainty",
     "experiments/stacking",
-    "experiments/llm-probly/archive",
     "experiments/llm-probly/notebooks",
-    # Rewritten or removed this week; each owner removes the entry in that PR:
-    # C1 (common/reflexive.py), C2 (scripts/r3_methods.py).
-    "experiments/llm-probly/common/reflexive.py",
-    "experiments/llm-probly/scripts/r3_methods.py",
     "*.pyi",
 ]
 
@@ -337,11 +337,7 @@ exclude = [
     "experiments/river_uncertainty",
     "experiments/rl_uncertainty",
     "experiments/stacking",
-    "experiments/llm-probly/archive",
     "experiments/llm-probly/notebooks",
-    # Rewritten or removed this week (same list as in [tool.ruff] exclude).
-    "experiments/llm-probly/common/reflexive.py",
-    "experiments/llm-probly/scripts/r3_methods.py",
 ]
 
 [tool.ty.environment]

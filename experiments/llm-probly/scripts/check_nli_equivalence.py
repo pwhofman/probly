@@ -1,8 +1,10 @@
-"""E: A1-A3 give the same semantic entropy as the old clustering path, with the same NLI model.
+"""The optimized NLI paths A1-A3 give the same semantic entropy as the old path, with the same NLI model.
 
 The week-3 before / after table (docs/methods.md) compares week 2 (deberta-base) with week 3
 (deberta-large), so a change there can come from the NLI model as well as from the code. This
-script keeps the NLI model fixed and changes only the code path, on real answers:
+script keeps the NLI model fixed and changes only the code path, on real answers. The path
+names are the week-3 names of the three NLI optimizations (shared matrix, dedup, cross-question
+batches; see docs/names.md), kept so the saved reports stay comparable:
 
 - ``old``:   probly's greedy clusterer as in week 2: one question at a time, every new answer is
              compared with the first answer of each cluster found so far (lazy, no shared matrix).

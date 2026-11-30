@@ -1,4 +1,4 @@
-"""Eccentricity (B1): spread of the samples in the spectral embedding of their NLI graph.
+"""Eccentricity: spread of the samples in the spectral embedding of their NLI graph.
 
 Frobenius norm of the centred eigenvector coordinates of the normalized
 Laplacian (eigenvalues below 0.9). Follows LM-Polygraph's Eccentricity (NLI
