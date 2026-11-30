@@ -102,7 +102,7 @@ and about 0.05 better than the expensive semantic methods at a twelfth of the co
 
 **Takeaways**
 1. Self-evaluation needs model size. Zero-shot p(True) goes 0.67 -> 0.83 -> 0.88 -> 0.87 (0.5B -> 7B) and
-   is the best method from 1.5B on; at 0.5B every p(True) variant is worse than the cheap baselines.
+   is the best single method from 3B on (on 1.5B its hybrid cocoa_p_true is slightly higher, 0.833); at 0.5B every p(True) variant is worse than the cheap baselines.
 2. Semantic entropy and its discrete version are almost identical (0.73-0.78) and do not grow with size:
    bigger models repeat their answers more often, so the samples also agree when the answer is wrong.
 3. The cheap baselines need no extra model calls and get better with size; at 7B mean token entropy and
