@@ -17,7 +17,7 @@ Before: audit/before/SUMMARY.md (commit 33cc81ac)
 | Role codes in .py and .md files (plan scope) | 277 | 0 (see notes) | role_codes.txt |
 | Role codes incl. archive/ and results/ | 378 | 98 | role_codes.txt |
 | Role codes in configs/*.yaml | 11 | 0 | - |
-| | Open / stale merged branches | 12 / 33 | 1 / 0 (f2-text-only-backend, kept as next step) | branches_open.txt, branches_merged.txt |
+| Open / stale merged branches | 12 / 33 | 1 / 0 (f2-text-only-backend, kept as next step) | branches_open.txt, branches_merged.txt |
 | p_true_empirical s/question (1.5B, TriviaQA 200) | 2.25 | 1.59 (10 model calls) | results/qwen1.5b/triviaqa_200/p_true_empirical.json |
 | README lines | 311 | 221 | readme_lines.txt |
 | Regression run (cache/NLI methods) | - | 28/28 identical | regression.txt |
