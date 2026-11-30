@@ -1,4 +1,4 @@
-"""Decomposed semantic entropy on a 50-question subset (B4 example).
+"""Decomposed semantic entropy on a 50-question subset (example).
 
 Clarifications cost extra generations (3 rephrasings + 15 answers per question),
 so this runs the plugin on the first ``--questions`` cached questions of one

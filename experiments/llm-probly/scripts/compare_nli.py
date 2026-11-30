@@ -1,4 +1,4 @@
-"""SELF: NLI comparison, deberta-base-mnli (ours) vs deberta-large-mnli (lm-polygraph's default).
+"""NLI comparison, deberta-base-mnli (ours) vs deberta-large-mnli (lm-polygraph's default).
 
 For 0.5B and 1.5B (TriviaQA-200), using the two NLI caches and probly's clustering rule:
 - how many questions get different clusters,

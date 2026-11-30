@@ -1,7 +1,7 @@
-"""Tests for the embedding backend of the semantic methods (B3).
+"""Tests for the embedding backend of the semantic methods.
 
 The backend is part of ``NliSettings``: it changes the tag (cache file name) and the matrix
-fingerprints, so embedding matrices can never be read as NLI matrices from the A5 cache.
+fingerprints, so embedding matrices can never be read as NLI matrices from the NLI cache.
 """
 
 from __future__ import annotations

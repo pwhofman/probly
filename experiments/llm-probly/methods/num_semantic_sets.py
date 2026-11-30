@@ -1,4 +1,4 @@
-"""Number of semantic sets (B1): how many meaning clusters the samples form.
+"""Number of semantic sets: how many meaning clusters the samples form.
 
 Counts the clusters of probly's greedy NLI clusterer (the clusters semantic
 entropy uses), read from the shared NLI matrix. Follows LM-Polygraph's

@@ -1,8 +1,8 @@
-"""Shared code for the graph-measure plugins (B1).
+"""Shared code for the graph-measure plugins.
 
 The four plugins read the same per-question NLI matrices as SE and discrete SE, through
 ``_se_common.prepare_matrices``: from memory, then from the persistent NLI cache the runner set
-(A5, ``data/<model>/<dataset>_<n>.nli.<tag>.npz``), else computed with the NLI setup of
+(``data/<model>/<dataset>_<n>.nli.<tag>.npz``), else computed with the NLI setup of
 ``common.nli_matrix.nli_settings()``. So a run of SE and the graph measures on the same data runs
 the NLI model at most once per question, and a second run does no NLI work at all.
 
@@ -27,7 +27,7 @@ def score_rows(rows: list[dict], name: str) -> dict:
     start = time.perf_counter()
     pairs_before = _se_common.nli_pairs_scored
     _se_common.prepare_matrices(rows)
-    nli_seconds = _se_common._nli_seconds  # noqa: SLF001 - what building each matrix took (A5), as in score_rows of SE
+    nli_seconds = _se_common._nli_seconds  # noqa: SLF001 - what building each matrix took, as in score_rows of SE
     ids, uncertainty, failed = [], [], []
     for row in rows:
         ids.append(row["id"])

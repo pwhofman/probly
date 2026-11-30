@@ -1,4 +1,4 @@
-"""Sum of eigenvalues of the graph Laplacian (B1).
+"""Sum of eigenvalues of the graph Laplacian.
 
 A continuous version of the number of semantic sets: sum of max(0, 1 - eigenvalue)
 over the normalized Laplacian of the samples' NLI similarity graph. Follows

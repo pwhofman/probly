@@ -1,4 +1,4 @@
-"""Tests for the A4 hand-label tooling: pair selection, the same-meaning rule, the labelling loop."""
+"""Tests for the NLI-setup hand-label tooling: pair selection, the same-meaning rule, the labelling loop."""
 
 from __future__ import annotations
 

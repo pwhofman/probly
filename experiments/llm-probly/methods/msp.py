@@ -1,4 +1,4 @@
-"""Maximum sequence probability (MSP) baseline (BIG).
+"""Maximum sequence probability (MSP) baseline.
 
 uncertainty = -sum of the token log probabilities of the greedy answer
             = -log P(greedy answer | question).

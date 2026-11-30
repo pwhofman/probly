@@ -1,4 +1,4 @@
-"""Semantic uncertainty of one question with SmolLM2-135M on a laptop CPU (B5).
+"""Semantic uncertainty of one question with SmolLM2-135M on a laptop CPU.
 
 This is the runnable snippet of docs/semantic_methods.md; tests/test_semantic_scores.py
 checks that the two stay the same. Run from experiments/llm-probly::

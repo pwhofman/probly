@@ -1,4 +1,4 @@
-"""Tests for decomposed semantic entropy (B4)."""
+"""Tests for decomposed semantic entropy."""
 
 from __future__ import annotations
 

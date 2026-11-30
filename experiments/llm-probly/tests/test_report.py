@@ -1,4 +1,4 @@
-"""Tests for the benchmark report (E4, scripts/report.py)."""
+"""Tests for the benchmark report (scripts/report.py)."""
 
 from __future__ import annotations
 
