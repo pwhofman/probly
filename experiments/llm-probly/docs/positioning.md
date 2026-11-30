@@ -14,18 +14,18 @@ to use for your model, what that method costs, and what the confidence means.
 | Picks the method for your model | Method selector + saved profile per model | Benchmarks methods, the user chooses | [#31](https://github.com/elifkaracaa/probly/pull/31) |
 | Cost per method | Registry stores family, access level and cost; report has a cost column | Rough low/high compute label per method | [#47](https://github.com/elifkaracaa/probly/pull/47), [#53](https://github.com/elifkaracaa/probly/pull/53) |
 | Generate once, score every method from the cache | Yes | – | [#43](https://github.com/elifkaracaa/probly/pull/43) |
-| Fewer generations for semantic entropy | Sample-count curve + early-stop rule | – | [#44](https://github.com/elifkaracaa/probly/pull/44) |
+| Fewer generations for semantic entropy | Measured how many samples are needed; 10 kept | – | [#44](https://github.com/elifkaracaa/probly/pull/44) |
 | Faster semantic entropy | One NLI matrix per question, dedup, batching | – | [#30](https://github.com/elifkaracaa/probly/pull/30), [#48](https://github.com/elifkaracaa/probly/pull/48), [#51](https://github.com/elifkaracaa/probly/pull/51) |
 | "Is method X better than Y?" with an interval | Paired bootstrap | – | [#37](https://github.com/elifkaracaa/probly/pull/37) |
 | Built into probly | probly's conventions, tests, docs | Standalone library | [#32](https://github.com/elifkaracaa/probly/pull/32), [#46](https://github.com/elifkaracaa/probly/pull/46) |
-| Self-evaluation methods in the library | p(True) and verbalized confidence as probly methods; p(True) batched | Has p(True) and verbalized-confidence estimators | [#46](https://github.com/elifkaracaa/probly/pull/46), [#49](https://github.com/elifkaracaa/probly/pull/49) |
+| Self-evaluation methods in the library | p(True) as a probly method (batched); verbalized confidence in the experiments | Has p(True) and verbalized-confidence estimators | [#46](https://github.com/elifkaracaa/probly/pull/46), [#75](https://github.com/elifkaracaa/probly/pull/75) |
 
 ## In progress
 
 | Feature | Evidence |
 |---|---|
 | API that returns answer, chosen method, confidence and cost (`POST /uncertainty`) | [#39](https://github.com/elifkaracaa/probly/pull/39) *(open)* |
-| Demo and runnable example generated from the real profiles | [#77](https://github.com/elifkaracaa/probly/pull/77), [#79](https://github.com/elifkaracaa/probly/pull/79); one generator incl. the animation: cleanup/t6-one-demo-generator *(open)* |
+| Demo and runnable example generated from the real profiles | [#77](https://github.com/elifkaracaa/probly/pull/77), [#79](https://github.com/elifkaracaa/probly/pull/79), [#121](https://github.com/elifkaracaa/probly/pull/121) *(open)* |
 | Models behind an OpenAI-compatible API (text-only methods) | [#41](https://github.com/elifkaracaa/probly/pull/41) *(open)* |
 
 ## Where LM-Polygraph is ahead
