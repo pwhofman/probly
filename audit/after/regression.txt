@@ -1,0 +1,16 @@
+Regression run (Day 3), cache/NLI methods re-run with --skip-model-methods --force
+Configs: qwen0.5b_triviaqa_200, qwen1.5b_triviaqa_200 (14 methods each, 28 score files)
+Check: ids, uncertainty and failed compared with the committed scores (timing fields ignored)
+
+Commit                                   Result
+dry run, 28 Nov                          0.5B 12/14, 1.5B 11/14 identical
+  eccentricity, eig_val_laplacian: eigensolver noise (~1e-15) broke ties -> fixed in #102 (round to 9 decimals)
+  deg_mat (1.5B): read a stale NLI matrix -> fixed in #123 (read from the cache)
+b6d36e37 (after #102, #123)              28/28 identical, both runs exit 0
+7b53db92 (after #72, NLI core cleanup)   28/28 identical, both runs exit 0
+f7046f9f (after #73, upstream sync)      28/28 identical, both runs exit 0
+summary.md: only the seconds-per-question column differs (NLI matrices read from the cache)
+
+Not re-run: the 6 methods that need the model (p_true_zeroshot, p_true_brainstorm, p_true_empirical,
+cocoa_p_true, verbalized_2s, decomposed_semantic_entropy). They sample, so identical scores are not
+expected; their results were updated in #81 and #124.

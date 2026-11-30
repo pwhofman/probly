@@ -1,0 +1,12 @@
+warning: `incorrect-blank-line-before-class` (D203) and `blank-line-before-class` (D211) are incompatible. Ignoring `incorrect-blank-line-before-class`.
+warning: `multi-line-summary-first-line` (D212) and `multi-line-summary-second-line` (D213) are incompatible. Ignoring `multi-line-summary-second-line`.
+431	D103	[ ] undocumented-public-function
+136	D413	[*] missing-blank-line-after-last-section
+ 34	D401	[ ] non-imperative-mood
+ 14	D102	[ ] undocumented-public-method
+  8	D100	[ ] undocumented-public-module
+  6	D107	[ ] undocumented-public-init
+  2	D400	[ ] missing-trailing-period
+  2	D101	[ ] undocumented-public-class
+Found 633 errors.
+[*] 136 fixable with `--fix`.
