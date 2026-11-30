@@ -22,6 +22,7 @@ uv sync
 cd experiments/llm-probly
 ```
 
+The first `uv sync` installs torch and the other dependencies and takes a few minutes.
 All commands below run from `experiments/llm-probly`.
 
 **1. Look at the method chosen for a model** (no model download, reads the saved profile):
@@ -36,6 +37,9 @@ laptop CPU): generate an answer, score it, read the profile and print a calibrat
 ```bash
 uv run python ../../examples/llm_pipeline/llm_uncertainty_pipeline.py
 ```
+
+It opens a chart of the selector; close the window to continue. The Hugging Face warning about
+unauthenticated requests is harmless (set `HF_TOKEN` for faster downloads).
 
 **3. Reproduce a benchmark run** (generate, label, score with every method, evaluate). Steps that are
 already done are skipped, so with the cached data in `data/` this only evaluates:
@@ -75,7 +79,7 @@ and about 0.05 better than the expensive semantic methods at a twelfth of the co
 |---|---|---|---|---|---|
 | p_true_zeroshot | self-eval | 0.669 | 0.825 | **0.877** | **0.870** |
 | p_true_brainstorm | self-eval | 0.685 | 0.806 | 0.820 | 0.845 |
-| p_true_empirical | self-eval | 0.512 | 0.765 | 0.830 | 0.824 |
+| p_true_empirical | self-eval | 0.512 | 0.765 | 0.842 | 0.835 |
 | verbalized_2s | self-eval | 0.584 | 0.538 | 0.713 | 0.734 |
 | semantic_entropy | agreement | 0.744 | 0.776 | 0.761 | 0.729 |
 | discrete_semantic_entropy | agreement | 0.751 | 0.779 | 0.765 | 0.729 |
