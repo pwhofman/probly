@@ -18,15 +18,16 @@ the LLM calls ran on CPU for 0.5B and 1.5B and on MPS for 3B and 7B, so compare 
 | p_true_zeroshot | 0.11 | 0.31 | 0.24 | 0.34 |
 | p_true_brainstorm | 0.29 | 0.50 | 0.47 | 0.68 |
 | verbalized_2s | 0.19 | 0.56 | 0.77 | 0.91 |
-| p_true_empirical (10 generations) | 0.57 † | 1.59 † | 3.16 | 5.93 |
+| p_true_empirical (10 generations) | 0.57 † | 1.59 † | 2.71 † | 6.37 † |
 | semantic_entropy + discrete SE (NLI, deberta-large on MPS, one shared matrix) | 0.67 | 0.25 | 0.13 | 0.06 |
 
 The NLI time (`nli_seconds_per_question`) is paid once for SE, DSE and the graph measures together, and a
 second run reads the NLI cache and pays 0. It falls with model size because bigger models give more
 identical answers, which are scored only once. \* The 7B `lexical_similarity.json` records 7.75 s from its
 first run; ROUGE-L on 10 short answers takes well under a second, so this is not the method's cost.
-† 0.5B and 1.5B were rerun with the library's empirical p(True) (batched sampling, `HFSelfEvaluator.sample_judgments`); before: 0.85 / 2.25 s,
-AUROC 0.518 / 0.770 (now 0.512 / 0.765, a sampling difference). 3B and 7B still have the week-2 run.
+† All four sizes were rerun with the library's empirical p(True) (batched sampling, `HFSelfEvaluator.sample_judgments`).
+Before (week-2 code): 0.85 / 2.25 / 3.16 / 5.93 s, AUROC 0.518 / 0.770 / 0.830 / 0.824; now 0.512 / 0.765 / 0.842 / 0.835
+(a sampling difference). The new code is faster on 0.5B-3B but slightly slower on 7B (float16 on MPS).
 
 **Mac limits**
 - 3B in float32 fits: memory pressure stays green while generating, with a short yellow peak while the weights load.

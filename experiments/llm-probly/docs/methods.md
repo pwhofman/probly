@@ -153,12 +153,13 @@ scale changes) and `anchored` (`ASK_ANCHORED`, 0 = certainly wrong, 10 = certain
 Results in `results/<model>/triviaqa_200/c4/`; TriviaQA-200, AUROC, paired bootstrap against the
 week-1 prompt on the same questions (1000 resamples). The table is reproduced from the saved files,
 without a model, by `uv run python -m scripts.c4_verbalized_prompt --run qwen1.5b --from-saved`
-(and `--run qwen3b`):
+(and `--run qwen3b`, `--run qwen7b`):
 
 | model | 0-100 (week 1) | plain 0-10 | anchored 0-10 | anchored - week 1 | anchored - plain 0-10 |
 |---|---|---|---|---|---|
 | 1.5B (cpu, float32) | 0.538 | 0.600 | **0.644** | +0.107 [+0.040, +0.174] | +0.044 [-0.032, +0.117] |
 | 3B (mps, float16) | 0.713 | 0.793 | **0.804** | +0.091 [+0.045, +0.139] | +0.011 [-0.030, +0.053] |
+| 7B (mps, float16) | **0.734** | 0.654 | 0.667 | -0.066 [-0.116, -0.021] | +0.013 [-0.011, +0.039] |
 
 - 3B ran on MPS in float16 (12 GB in float32 does not fit next to the system on a 16 GB Mac). The
   week-1 prompt rerun in that setup (`plain100`) gives exactly the saved scores (same 200 values), so the
@@ -169,8 +170,11 @@ without a model, by `uv run python -m scripts.c4_verbalized_prompt --run qwen1.5
   baseline only. With the anchored prompt 1.5B is just below (0.644) and 3B is clearly above (0.804),
   so verbalized stays a method, and the anchored prompt is the better prompt on both models. It is
   still far below zero-shot p(True) (0.825 / 0.877), which needs the same one extra model call.
-- Not done yet: `verbalized_2s` in the main table still uses the week-1 prompt. Switching it to the
-  anchored prompt needs a rerun on all four sizes (7B needs more than 16 GB), so it is a follow-up.
+- **7B (30 Nov, 24 GB machine).** On 7B both 0-10 prompts are worse than the week-1 prompt (anchored
+  -0.066, interval below 0). So the anchored prompt is not better at every size, and the main table
+  keeps the week-1 prompt.
+- `verbalized_2s` in the main table uses the week-1 prompt on all sizes; with the 7B result there is no
+  reason to switch it.
   0.5B is not part of the rule; its earlier anchored number (0.531) was made before the 0-10 parsing fix.
 ## Hybrid scores (CoCoA)
 

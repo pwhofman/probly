@@ -75,7 +75,7 @@ and about 0.05 better than the expensive semantic methods at a twelfth of the co
 |---|---|---|---|---|---|
 | p_true_zeroshot | self-eval | 0.669 | 0.825 | **0.877** | **0.870** |
 | p_true_brainstorm | self-eval | 0.685 | 0.806 | 0.820 | 0.845 |
-| p_true_empirical | self-eval | 0.512 | 0.765 | 0.830 | 0.824 |
+| p_true_empirical | self-eval | 0.512 | 0.765 | 0.842 | 0.835 |
 | verbalized_2s | self-eval | 0.584 | 0.538 | 0.713 | 0.734 |
 | semantic_entropy | agreement | 0.744 | 0.776 | 0.761 | 0.729 |
 | discrete_semantic_entropy | agreement | 0.751 | 0.779 | 0.765 | 0.729 |
@@ -96,7 +96,8 @@ and about 0.05 better than the expensive semantic methods at a twelfth of the co
 3. The cheap baselines need no extra model calls and get better with size; at 7B mean token entropy and
    MSP reach 0.82-0.83.
 4. Verbalized confidence is weak with the original 0-100 prompt; an anchored 0-10 prompt raises it to
-   0.644 (1.5B) and 0.804 (3B) ([docs/methods.md](docs/methods.md#verbalized-confidence-prompt)).
+   0.644 (1.5B) and 0.804 (3B), but lowers it on 7B (0.667 vs 0.734), so the table keeps the original
+   prompt ([docs/methods.md](docs/methods.md#verbalized-confidence-prompt)).
 5. With 100 calibration questions most methods are statistically tied, so the selector mostly picks the
    cheapest good one.
 
