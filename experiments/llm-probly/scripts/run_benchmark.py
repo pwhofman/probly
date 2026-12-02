@@ -33,11 +33,11 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-from common.data import DATASETS, cache_path, load_jsonl
+from common.config import expand, read_config, run_name as config_run_name
+from common.data import cache_path, load_jsonl
 from common.io import RESULTS_ROOT, save_scores
 from common.nli_matrix import (
     BACKENDS,
-    DEFAULT_NLI_MODEL,
     count_cached_questions,
     nli_cache_path,
     set_nli_cache_file,
@@ -46,13 +46,11 @@ from common.nli_matrix import (
 from common.registry import REGISTRY, MethodSpec, check_registry, score_function
 from common.summary import summary_table, to_markdown
 import pandas as pd
-import yaml
 
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
 ROOT = Path(__file__).resolve().parent.parent  # experiments/llm-probly
-PRECISIONS = ("float32", "float16", "bfloat16")  # same choices as scripts/generate.py
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -66,8 +64,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--semantic-backend",
         choices=BACKENDS,
-        default="nli",
-        help="how the semantic methods compare answers; 'embedding' writes to <run>_embedding/",
+        help="how the semantic methods compare answers (overrides the config's semantic_backend); "
+        "'embedding' writes to <run>_embedding/",
     )
 
 
@@ -79,27 +77,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def load_config(path: str) -> dict:
-    """Read the YAML config and check that the required keys are there."""
-    config = yaml.safe_load(Path(path).read_text())
-    missing = [key for key in ("model", "dataset", "n") if key not in config]
-    if missing:
-        msg = f"{path}: missing keys {missing}"
+    """Read one run's config, with defaults for every optional key (``common/config.py``).
+
+    Raises:
+        ValueError: If the config describes more than one run (a sweep), or a key is wrong.
+    """
+    runs = expand(read_config(path))
+    if len(runs) > 1:
+        msg = (
+            f"{path} describes {len(runs)} runs; `python -m cli plan --config {path}` lists them. "
+            "This command runs one config at a time."
+        )
         raise ValueError(msg)
-    if config["dataset"] not in DATASETS:  # the datasets registered in common/data.py
-        msg = f"unknown dataset {config['dataset']!r}; known: {sorted(DATASETS)}"
-        raise ValueError(msg)
-    config.setdefault("precision", "float32")
-    if config["precision"] not in PRECISIONS:
-        msg = f"precision must be one of {PRECISIONS}, got {config['precision']!r}"
-        raise ValueError(msg)
-    config.setdefault("device", "cpu")
-    config.setdefault("methods", "all")
-    config.setdefault("nli_model", DEFAULT_NLI_MODEL)
-    config.setdefault("nli_use_question", False)
-    if not isinstance(config["nli_use_question"], bool):
-        msg = f"nli_use_question must be true or false, got {config['nli_use_question']!r}"
-        raise TypeError(msg)
-    return config
+    return runs[0]
 
 
 def shown(path: Path) -> str:
@@ -267,15 +257,20 @@ def make_table(rows: list[dict], methods: dict[str, MethodSpec], run: str, preci
 def run(args: argparse.Namespace) -> None:
     """Run all steps for one config."""
     config = load_config(args.config)
-    run_name = f"{config['model']}/{config['dataset']}_{config['n']}"  # results/<run>/
-    backend = getattr(args, "semantic_backend", "nli")
-    if backend != "nli":
-        run_name += f"_{backend}"
+    if getattr(args, "semantic_backend", None):  # the command line wins over the config
+        config["semantic_backend"] = args.semantic_backend
+    backend = config["semantic_backend"]
+    run_name = config_run_name(config)  # results/<run>/
     print(f"run: {run_name}")
 
     rows = prepare_data(config)
     precision = cache_precision(config)
-    nli = set_nli_settings(config["nli_model"], use_question=config["nli_use_question"], backend=backend)
+    nli = set_nli_settings(
+        config["nli_model"],
+        use_question=config["nli_use_question"],
+        backend=backend,
+        threshold=config["embedding_threshold"],
+    )
     nli_file = nli_cache_path(cache_path(config["model"], config["n"], config["dataset"]), nli)
     cached = count_cached_questions(nli_file, nli, rows)
     print(f"NLI for the semantic methods: {nli.tag}, cache {shown(nli_file)} ({cached}/{len(rows)} questions cached)")

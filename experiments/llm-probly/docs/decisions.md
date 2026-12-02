@@ -39,6 +39,7 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 
 | date | decision | why | where |
 |---|---|---|---|
+| 3 Dec | Config v2 stays a flat YAML mapping: only `model`, `dataset`, `n` are required, every other key has a default (`common/config.py` `DEFAULTS`), and a list value on any key except `methods` expands into one run per combination. Unknown keys are errors, and two runs that would write to the same results folder are rejected. Generation parameters are not config keys yet. | All existing configs parse unchanged and give the same run; a typo no longer falls back to a default silently; until results are keyed by the semantic setup, a sweep over e.g. `nli_model` would overwrite its own results. Generation keys come with the explicit generation settings of the model backend, so a config never claims a setting the generator ignores. | config v2 PR, [pipeline.md](pipeline.md#configs) |
 | 23 Nov | Qwen2.5-7B on MMLU is dropped for this week. | mps runs out of memory on the long MMLU prompts, cpu bfloat16 is too slow, mps batches of 2 give NaN logits; all 7B TriviaQA results are complete. | #65, [benchmark_caches.md](benchmark_caches.md) |
 
 ## Repository and process

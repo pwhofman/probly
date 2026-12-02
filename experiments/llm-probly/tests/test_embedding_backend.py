@@ -139,7 +139,7 @@ def test_plugins_compute_embedding_matrices_with_the_settings_threshold(fresh_st
 
 
 def test_runner_has_the_backend_option():
-    assert parse_args(["--config", "c.yaml"]).semantic_backend == "nli"
+    assert parse_args(["--config", "c.yaml"]).semantic_backend is None  # the config decides (default nli)
     assert parse_args(["--config", "c.yaml", "--semantic-backend", "embedding"]).semantic_backend == "embedding"
     with pytest.raises(SystemExit):
         parse_args(["--config", "c.yaml", "--semantic-backend", "bert"])

@@ -12,6 +12,7 @@
 | Command | What it does |
 |---|---|
 | `run --config <yaml>` | the five steps below for one config |
+| `plan --config <yaml>` | the runs a config describes (sweeps), without running them |
 | `methods [--access text_only] [--max-cost 11] [--json]` | the method registry: family, access, cost |
 | `generate`, `label` | one data step on its own (same options as `scripts/generate.py`, `scripts/label.py`) |
 | `compare`, `plot` | methods x models table and plots (`scripts/compare_models.py`, `scripts/plot_results.py`) |
@@ -38,21 +39,41 @@ Options:
 
 ## Configs
 
-One YAML file per run in `configs/`:
+One YAML file per run (or per sweep) in `configs/`. Only `model`, `dataset` and `n` are required; every other
+key has a default (`DEFAULTS` in `common/config.py`), and the defaults reproduce the runs made before config v2:
 
 ```yaml
-model: qwen1.5b       # short name from scripts/generate.py
-dataset: triviaqa     # any dataset in common/data.py (triviaqa, mmlu)
-n: 200                # number of questions
-precision: float32    # float32 | float16 | bfloat16
-device: cpu           # cpu | mps | cuda, only used when a method loads the model
-methods: all          # "all" or a list of method names
-nli_model: deberta-large   # optional; NLI model of the semantic methods (deberta-base, deberta-large or a HF name)
-nli_use_question: false    # optional; put the question in front of each answer before NLI
+model: qwen1.5b            # short name from scripts/generate.py
+dataset: triviaqa          # any dataset in common/data.py (triviaqa, mmlu)
+n: 200                     # number of questions
+precision: float32         # float32 | float16 | bfloat16 (default float32)
+device: cpu                # cpu | mps | cuda, only used when a method loads the model (default cpu)
+methods: all               # "all" or a list of method names (default all)
+semantic_backend: nli      # nli | embedding: how the semantic methods compare answers (default nli)
+nli_model: deberta-large   # NLI model of the semantic methods (deberta-base, deberta-large or a HF name)
+nli_use_question: false    # put the question in front of each answer before NLI (default false)
+embedding_threshold: 0.9   # cosine threshold of the embedding backend (default 0.9)
 ```
 
-The two `nli_*` keys are optional; the defaults come from `common/nli_matrix.py` and are explained in
+A misspelled key is an error, not a silent default. `--semantic-backend` on the command line overrides
+`semantic_backend`. The `nli_*` defaults come from `common/nli_matrix.py` and are explained in
 `docs/methods.md` ("NLI setup"). SE and discrete SE write the setup they used into their record (`"nli"`).
+
+**Sweeps.** Any key except `methods` may hold a list of values; the config then describes one run per
+combination (Cartesian product). A list under `methods` is a method selection, not a sweep.
+
+```yaml
+model: [qwen0.5b, qwen1.5b]
+dataset: triviaqa
+n: 200
+semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
+```
+
+`uv run python -m cli plan --config <yaml>` prints the runs without running anything: their results folders,
+the swept values, and which generation caches exist. `cli run` still runs one config at a time and stops with
+a pointer to `cli plan` when a config describes several runs. Results folders are named
+`<model>/<dataset>_<n>[_embedding]`, so a sweep whose runs would share a folder (for example two `nli_model`
+values) is rejected until results are keyed by the semantic setup.
 
 **NLI cache.** SE and discrete SE read and update `data/<model>/<dataset>_<n>.nli.<tag>.npz`. The runner
 prints how many questions are already cached (`cache data/... (200/200 questions cached)`); with all of them

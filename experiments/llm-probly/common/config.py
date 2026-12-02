@@ -1,0 +1,194 @@
+"""Run configs: defaults for every key and expansion of value lists into a sweep.
+
+A config is a flat YAML mapping, e.g. ``configs/qwen0.5b_triviaqa_200.yaml``.
+Only ``model``, ``dataset`` and ``n`` are required; every other key has a
+default in :data:`DEFAULTS`. Any key except ``methods`` may hold a list of
+values; the config then describes one run per combination (the Cartesian
+product), for example::
+
+    model: [qwen0.5b, qwen1.5b]
+    dataset: triviaqa
+    n: 200
+    nli_model: [deberta-large, deberta-base]   # 2 x 2 = 4 runs
+
+``methods`` keeps its meaning: a list there selects methods for every run and
+is never expanded. ``python -m cli plan --config <yaml>`` prints the runs a
+config describes without running anything.
+"""
+
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+from typing import Any
+
+from common.data import DATASETS
+from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
+import yaml
+
+from probly.representer.semantic_clustering.huggingface import DEFAULT_EMBEDDING_THRESHOLD
+
+PRECISIONS = ("float32", "float16", "bfloat16")
+DEVICES = ("cpu", "mps", "cuda")
+REQUIRED = ("model", "dataset", "n")
+
+DEFAULTS: dict[str, Any] = {
+    "precision": "float32",
+    "device": "cpu",
+    "methods": "all",
+    "semantic_backend": "nli",
+    "nli_model": DEFAULT_NLI_MODEL,
+    "nli_use_question": False,
+    "embedding_threshold": DEFAULT_EMBEDDING_THRESHOLD,
+}
+"""Default of every optional key; the values reproduce the runs made before config v2."""
+
+NOT_EXPANDED = frozenset({"methods"})
+"""Keys whose list value is one setting, not a sweep."""
+
+KNOWN_KEYS = frozenset(REQUIRED) | frozenset(DEFAULTS)
+
+
+def read_config(path: str | Path) -> dict[str, Any]:
+    """Read a YAML config file without filling defaults.
+
+    Args:
+        path: Path of the YAML file.
+
+    Returns:
+        The mapping as written in the file.
+
+    Raises:
+        TypeError: If the file does not hold a mapping.
+    """
+    raw = yaml.safe_load(Path(path).read_text())
+    if not isinstance(raw, dict):
+        msg = f"{path}: a config must be a YAML mapping, got {type(raw).__name__}"
+        raise TypeError(msg)
+    return raw
+
+
+def expand(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fill the defaults and expand list values into one config per run.
+
+    Args:
+        raw: A config mapping as read by :func:`read_config`.
+
+    Returns:
+        One checked config per run, in the order of the Cartesian product
+        (the last swept key changes fastest).
+
+    Raises:
+        ValueError: For missing or unknown keys, an empty value list, or a run
+            that two combinations would write to the same results folder.
+    """
+    missing = [key for key in REQUIRED if key not in raw]
+    if missing:
+        msg = f"missing keys {missing}"
+        raise ValueError(msg)
+    unknown = sorted(set(raw) - KNOWN_KEYS)
+    if unknown:
+        msg = f"unknown keys {unknown}; known: {sorted(KNOWN_KEYS)}"
+        raise ValueError(msg)
+
+    full = {key: raw[key] for key in REQUIRED} | {key: raw.get(key, default) for key, default in DEFAULTS.items()}
+    options: dict[str, list[Any]] = {}
+    for key, value in full.items():
+        if isinstance(value, list) and key not in NOT_EXPANDED:
+            if not value:
+                msg = f"{key}: empty list of values"
+                raise ValueError(msg)
+            options[key] = value
+        else:
+            options[key] = [value]
+
+    runs = [check(dict(zip(options, values, strict=True))) for values in itertools.product(*options.values())]
+    seen: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        name = run_name(run)
+        if name in seen:
+            msg = f"two runs would write to results/{name}/: {swept_values(seen[name], raw)} and {swept_values(run, raw)}"
+            raise ValueError(msg)
+        seen[name] = run
+    return runs
+
+
+def check(config: dict[str, Any]) -> dict[str, Any]:
+    """Check the values of one run's config.
+
+    Args:
+        config: A config with every key of :data:`KNOWN_KEYS` and single values.
+
+    Returns:
+        The same config.
+
+    Raises:
+        ValueError: For a value outside its allowed set.
+        TypeError: For a value of the wrong type.
+    """
+    if config["dataset"] not in DATASETS:  # the datasets registered in common/data.py
+        msg = f"unknown dataset {config['dataset']!r}; known: {sorted(DATASETS)}"
+        raise ValueError(msg)
+    n = config["n"]
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        msg = f"n must be a positive integer, got {n!r}"
+        raise TypeError(msg)
+    for key, allowed in (("precision", PRECISIONS), ("device", DEVICES), ("semantic_backend", BACKENDS)):
+        if config[key] not in allowed:
+            msg = f"{key} must be one of {allowed}, got {config[key]!r}"
+            raise ValueError(msg)
+    if not isinstance(config["nli_use_question"], bool):
+        msg = f"nli_use_question must be true or false, got {config['nli_use_question']!r}"
+        raise TypeError(msg)
+    methods = config["methods"]
+    if methods != "all" and not (isinstance(methods, list) and all(isinstance(m, str) for m in methods)):
+        msg = f'methods must be "all" or a list of method names, got {methods!r}'
+        raise TypeError(msg)
+    threshold = config["embedding_threshold"]
+    if isinstance(threshold, bool) or not isinstance(threshold, int | float) or not 0 < threshold <= 1:
+        msg = f"embedding_threshold must be a number in (0, 1], got {threshold!r}"
+        raise ValueError(msg)
+    return config
+
+
+def run_name(config: dict[str, Any]) -> str:
+    """Results folder of a run below ``results/``, e.g. ``qwen0.5b/triviaqa_200``.
+
+    The embedding backend gets its own folder (``..._embedding``), so it never
+    overwrites the NLI results.
+
+    Args:
+        config: One run's config.
+
+    Returns:
+        The run name.
+    """
+    name = f"{config['model']}/{config['dataset']}_{config['n']}"
+    if config["semantic_backend"] != "nli":
+        name += f"_{config['semantic_backend']}"
+    return name
+
+
+def swept_keys(raw: dict[str, Any]) -> list[str]:
+    """Keys that a raw config sweeps over (a list value outside :data:`NOT_EXPANDED`).
+
+    Args:
+        raw: A config mapping as read by :func:`read_config`.
+
+    Returns:
+        The swept keys in file order.
+    """
+    return [key for key, value in raw.items() if isinstance(value, list) and key not in NOT_EXPANDED]
+
+
+def swept_values(config: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
+    """The values of the swept keys in one run, to tell the runs of a sweep apart.
+
+    Args:
+        config: One run's config.
+        raw: The raw config it was expanded from.
+
+    Returns:
+        Mapping from swept key to this run's value.
+    """
+    return {key: config[key] for key in swept_keys(raw)}
