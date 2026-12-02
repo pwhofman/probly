@@ -63,3 +63,10 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 | 28 Nov | `archive/` is deleted. | Superseded week-1 scripts; git keeps the history; removes 51 role codes and two lint exclusions. | #78 |
 | 28 Nov | Role codes are replaced by descriptive names; `docs/names.md` is the one glossary. | Codes meant nothing to outside readers and some changed meaning between weeks. | #84, #86, #126, #127 |
 | 28 Nov | The README becomes quickstart -> results -> methods -> how to add a method; details move into docs/. | 318 lines, partly outdated; the selector is the centerpiece and leads. | #116 |
+
+## Evaluation and comparison
+
+| date | decision | why | where |
+|---|---|---|---|
+| 3 Dec | Failed questions are ranked most uncertain in the ranking metrics (just above the largest real score); the stored placeholder 1.0 and the file contract stay. | 1.0 lies inside or below the range of unbounded scores (`msp`, SE, `eig_val_laplacian` >= 1), so a failed question looked certain there. Tables change only where such a method failed (none today). | evaluation PR, [pipeline.md](pipeline.md#metrics) |
+| 3 Dec | AUROC uses `probly.metrics.roc_auc_score`; ECE keeps our binary-probability definition; AURC/PRR are pinned by a test. | probly's AUROC equals scikit-learn's on all 174 stored result files (max difference 2e-16); probly's ECE measures the winning-class confidence of a multi-class prediction; open upstream PR #688 may change `selective_prediction`. | evaluation PR |

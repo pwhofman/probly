@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
-from sklearn.metrics import roc_auc_score
 
 from probly.evaluation.selective_prediction import selective_prediction
+from probly.metrics import roc_auc_score
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -24,10 +24,45 @@ def _prepare(uncertainty: ArrayLike, correct: ArrayLike) -> tuple[np.ndarray, np
     return u, wrong
 
 
+def ranking_uncertainty(uncertainty: ArrayLike, failed: ArrayLike) -> np.ndarray:
+    """Uncertainty for the ranking metrics, with every failed question ranked most uncertain.
+
+    A failed question stores the placeholder 1.0 (CONTRACT.md rule 3). On a scale
+    that goes above 1 (``msp``, semantic entropy, ``eig_val_laplacian`` >= 1) the
+    placeholder would rank a failed question as fairly certain. Here it is raised
+    just above the largest real score; on scales up to 1 it stays 1.0, so nothing
+    changes there. Use the result for AUROC, AURC, PRR and the bootstraps, and the
+    stored values for ECE. The file contract is unchanged.
+
+    Args:
+        uncertainty: Stored uncertainty per question.
+        failed: Whether the method failed on each question.
+
+    Returns:
+        A copy of the uncertainty with the failed questions at the top.
+
+    Raises:
+        ValueError: If the two inputs are not 1-D and equally long.
+    """
+    u = np.array(uncertainty, dtype=float)
+    failed_mask = np.asarray(failed, dtype=bool)
+    if u.shape != failed_mask.shape or u.ndim != 1:
+        msg = f"uncertainty and failed must be 1-D and equally long, got {u.shape} and {failed_mask.shape}"
+        raise ValueError(msg)
+    if failed_mask.any() and (~failed_mask).any():
+        top = float(u[~failed_mask].max())
+        u[failed_mask] = float(np.nextafter(top, np.inf)) if top >= 1.0 else 1.0
+    return u
+
+
 def auroc(uncertainty: ArrayLike, correct: ArrayLike) -> float:
-    """AUROC of the uncertainty for detecting wrong answers (wrong = positive class)."""
+    """AUROC of the uncertainty for detecting wrong answers (wrong = positive class).
+
+    Uses ``probly.metrics.roc_auc_score`` (tie-aware); on all stored results it equals
+    scikit-learn's ``roc_auc_score`` to within 1e-15 (``tests/test_evaluate.py``).
+    """
     u, wrong = _prepare(uncertainty, correct)
-    return float(roc_auc_score(wrong, u))
+    return float(roc_auc_score(wrong.astype(int), u))
 
 
 def aurc(
@@ -132,6 +167,10 @@ def ece(uncertainty: ArrayLike, correct: ArrayLike, n_bins: int = 10) -> float:
     compare the mean confidence with the accuracy, and average the gaps,
     weighted by how many questions fall into the bin. Same binning as
     lm-polygraph's ``ECE`` (first bin includes 0, the others are (lo, hi]).
+
+    Not replaced by ``probly.metrics.expected_calibration_error``: that one bins the
+    confidence of the winning class of a multi-class prediction, in [lo, hi) bins,
+    which is a different quantity for a binary "is the answer correct" probability.
     """
     u, wrong = _prepare(uncertainty, correct)
     confidence = 1.0 - u
@@ -183,7 +222,7 @@ def bootstrap_auroc(
         sample = wrong[idx]
         if sample.all() or not sample.any():
             continue  # only one class in this resample, AUROC is undefined
-        values.append(roc_auc_score(sample, u[idx]))
+        values.append(float(roc_auc_score(sample.astype(int), u[idx])))
     if not values:
         msg = "all bootstrap samples contained only one class"
         raise ValueError(msg)
