@@ -7,6 +7,7 @@ from pathlib import Path
 import cli
 from common.config import DEFAULTS, expand, read_config, run_name, swept_keys
 import pytest
+
 from scripts import run_benchmark
 
 CONFIGS = sorted((Path(__file__).resolve().parent.parent / "configs").glob("*.yaml"))
@@ -46,7 +47,7 @@ def test_embedding_backend_gets_its_own_results_folder():
 
 
 def test_runs_that_share_a_results_folder_are_rejected():
-    with pytest.raises(ValueError, match="same results folder|write to results/qwen0.5b/triviaqa_5/"):
+    with pytest.raises(ValueError, match=r"write to results/qwen0\.5b/triviaqa_5/"):
         expand({**BASE, "nli_model": ["deberta-large", "deberta-base"]})
 
 

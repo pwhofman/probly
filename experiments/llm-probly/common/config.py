@@ -22,10 +22,10 @@ import itertools
 from pathlib import Path
 from typing import Any
 
-from common.data import DATASETS
-from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
 import yaml
 
+from common.data import DATASETS
+from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
 from probly.representer.semantic_clustering.huggingface import DEFAULT_EMBEDDING_THRESHOLD
 
 PRECISIONS = ("float32", "float16", "bfloat16")
@@ -107,7 +107,9 @@ def expand(raw: dict[str, Any]) -> list[dict[str, Any]]:
     for run in runs:
         name = run_name(run)
         if name in seen:
-            msg = f"two runs would write to results/{name}/: {swept_values(seen[name], raw)} and {swept_values(run, raw)}"
+            msg = (
+                f"two runs would write to results/{name}/: {swept_values(seen[name], raw)} and {swept_values(run, raw)}"
+            )
             raise ValueError(msg)
         seen[name] = run
     return runs
