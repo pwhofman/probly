@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common import data, io
@@ -30,6 +29,7 @@ from common.nli_matrix import NliSettings, cached_nli_seconds, count_cached_ques
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from pathlib import Path
 
     from common.registry import MethodSpec
 
@@ -218,10 +218,10 @@ def format_seconds(seconds: float | None) -> str:
     """
     if seconds is None:
         return "unknown"
-    if seconds < 60:  # noqa: PLR2004 - one minute
+    if seconds < 60:
         return f"{seconds:.0f} s"
     minutes = round(seconds / 60)
-    if minutes < 60:  # noqa: PLR2004 - one hour
+    if minutes < 60:
         return f"{minutes} min"
     return f"{minutes // 60} h {minutes % 60:02d} min"
 

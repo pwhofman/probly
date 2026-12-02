@@ -114,9 +114,7 @@ def test_check_limit():
     assert "cannot be checked" in str(check_limit([unknown], max_hours=1, max_runs=1))
 
 
-@pytest.mark.parametrize(
-    ("seconds", "text"), [(None, "unknown"), (40, "40 s"), (720, "12 min"), (3900, "1 h 05 min")]
-)
+@pytest.mark.parametrize(("seconds", "text"), [(None, "unknown"), (40, "40 s"), (720, "12 min"), (3900, "1 h 05 min")])
 def test_format_seconds(seconds, text):
     assert format_seconds(seconds) == text
 
@@ -138,16 +136,16 @@ def sweep_args(tmp_path, text, **kwargs):
 
 def test_run_does_every_run_of_a_sweep_within_the_limits(tmp_path, monkeypatch):
     done = []
-    monkeypatch.setattr(run_benchmark, "run_one", lambda config, methods, args: done.append(config["n"]))
-    monkeypatch.setattr(run_benchmark, "estimate_runs", lambda runs, force: [RunEstimate("r", 1.0, 0, 0, ())] * 2)
+    monkeypatch.setattr(run_benchmark, "run_one", lambda config, *_: done.append(config["n"]))
+    monkeypatch.setattr(run_benchmark, "estimate_runs", lambda *_, **__: [RunEstimate("r", 1.0, 0, 0, ())] * 2)
     run_benchmark.run(sweep_args(tmp_path, "model: qwen0.5b\ndataset: triviaqa\nn: [5, 7]\nmethods: [msp]\n"))
     assert done == [5, 7]
 
 
 def test_run_over_the_limit_does_nothing(tmp_path, monkeypatch):
     done = []
-    monkeypatch.setattr(run_benchmark, "run_one", lambda config, methods, args: done.append(config["n"]))
-    monkeypatch.setattr(run_benchmark, "estimate_runs", lambda runs, force: [RunEstimate("r", 7200.0, 0, 0, ())] * 2)
+    monkeypatch.setattr(run_benchmark, "run_one", lambda config, *_: done.append(config["n"]))
+    monkeypatch.setattr(run_benchmark, "estimate_runs", lambda *_, **__: [RunEstimate("r", 7200.0, 0, 0, ())] * 2)
     args = sweep_args(tmp_path, "model: qwen0.5b\ndataset: triviaqa\nn: [5, 7]\nmax_hours: 3\n")
     with pytest.raises(SystemExit, match="more than max_hours=3"):
         run_benchmark.run(args)
@@ -163,7 +161,7 @@ def test_run_over_the_limit_does_nothing(tmp_path, monkeypatch):
 
 
 def test_existing_cache_is_not_generated_again(monkeypatch):
-    def no_scripts(*args):
+    def no_scripts(*args: str) -> None:
         raise AssertionError(args)
 
     monkeypatch.setattr(run_benchmark, "run_script", no_scripts)
