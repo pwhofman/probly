@@ -26,7 +26,7 @@ import importlib
 import json
 import sys
 
-from common.registry import ACCESS_LEVELS, FAMILIES, REGISTRY, candidates
+from common.registry import ACCESS_LEVELS, FAMILIES, candidates
 
 # command -> module whose main() reads sys.argv; imported only when used, because
 # generate and label import torch and transformers.
@@ -56,52 +56,64 @@ def methods_command(args: argparse.Namespace) -> None:
         print(f"{spec.name:<28}{spec.family:<11}{spec.access:<11}{spec.cost:>6g}  {model:<6}{nli:<5}{spec.note}")
 
 
+def cache_status(config: dict) -> str:
+    """``new``, ``exists``, or ``exists, float16 != float32`` when the cache was made with another precision."""
+    from common.data import cache_path  # noqa: PLC0415
+
+    path = cache_path(config["model"], config["n"], config["dataset"])
+    if not path.exists():
+        return "new"
+    meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
+    used = json.loads(meta.read_text())["settings"]["precision"] if meta.exists() else config["precision"]
+    return "exists" if used == config["precision"] else f"exists, {used} != {config['precision']} (run stops)"
+
+
 def plan_command(args: argparse.Namespace) -> None:
-    """Print the runs a config describes (one per combination of its value lists) without running them."""
-    from common.config import expand, read_config, run_name, swept_keys  # noqa: PLC0415 - imports torch
+    """Print the runs a config describes and their time estimate, without running anything."""
+    from common.config import read_config, run_name, swept_keys  # noqa: PLC0415 - imports torch
     from common.data import cache_path  # noqa: PLC0415
     from scripts.generate import MODELS  # noqa: PLC0415
+    from scripts.run_benchmark import limit_problem, load_runs  # noqa: PLC0415
 
-    raw = read_config(args.config)
+    args.methods, args.skip_model_methods, args.force = None, False, False  # what `cli run` does by default
     try:
-        runs = expand(raw)
+        runs = load_runs(args)
     except (TypeError, ValueError) as error:
         msg = f"{args.config}: {error}"
         raise SystemExit(msg) from error
-    unknown_models = sorted({run["model"] for run in runs} - set(MODELS))
+    unknown_models = sorted({config["model"] for config, _ in runs} - set(MODELS))
     if unknown_models:
         msg = f"{args.config}: unknown models {unknown_models}; known: {sorted(MODELS)}"
         raise SystemExit(msg)
-    unknown = sorted({m for run in runs if run["methods"] != "all" for m in run["methods"]} - set(REGISTRY))
-    if unknown:
-        msg = f"{args.config}: unknown methods {unknown}; see `python -m cli methods`"
-        raise SystemExit(msg)
 
-    swept = swept_keys(raw)
-    caches = {(run["model"], run["dataset"], run["n"]) for run in runs}
+    swept = swept_keys(read_config(args.config))
+    caches = {(config["model"], config["dataset"], config["n"]) for config, _ in runs}
     new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1]).exists())
     print(f"{args.config}: {len(runs)} run(s)" + (f", sweep over {', '.join(swept)}" if swept else ""))
     print(f"generation caches: {len(caches)} needed, {len(caches) - len(new)} exist, {len(new)} to generate\n")
 
-    columns = ["#", "results folder", *swept, "cache"]
+    columns = ["#", "results folder", *swept, "methods", "cache"]
     rows = [
         [
             str(i),
-            f"results/{run_name(run)}/",
-            *(str(run[key]) for key in swept),
-            "new" if (run["model"], run["dataset"], run["n"]) in new else "exists",
+            f"results/{run_name(config)}/",
+            *(str(config[key]) for key in swept),
+            str(len(methods)),
+            cache_status(config),
         ]
-        for i, run in enumerate(runs, start=1)
+        for i, (config, methods) in enumerate(runs, start=1)
     ]
     widths = [max(len(row[j]) for row in [columns, *rows]) for j in range(len(columns))]
     for row in [columns, ["-" * w for w in widths], *rows]:
         print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
 
-    first = runs[0]
     print("\nsettings of every run:" if not swept else "\nsettings shared by all runs:")
-    for key, value in first.items():
+    for key, value in runs[0][0].items():
         if key not in swept:
             print(f"  {key}: {value}")
+    print()
+    problem = limit_problem(runs, args)
+    print(f"cli run would stop: {problem}" if problem else "within the limits: cli run would start")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -119,6 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = sub.add_parser("plan", help="list the runs a config describes, without running anything")
     plan.add_argument("--config", required=True, help="path to a YAML file in configs/")
+    plan.add_argument("--semantic-backend", choices=("nli", "embedding"), help="same as for run")
+    plan.add_argument("--max-hours", type=float, help="limit of the estimated time (overrides the config)")
+    plan.add_argument("--max-runs", type=int, help="limit of the number of runs (overrides the config)")
     plan.set_defaults(handler=plan_command)
 
     methods = sub.add_parser("methods", help="list the method registry (family, access, cost)")

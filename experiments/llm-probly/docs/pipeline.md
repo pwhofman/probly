@@ -53,6 +53,8 @@ semantic_backend: nli      # nli | embedding: how the semantic methods compare a
 nli_model: deberta-large   # NLI model of the semantic methods (deberta-base, deberta-large or a HF name)
 nli_use_question: false    # put the question in front of each answer before NLI (default false)
 embedding_threshold: 0.9   # cosine threshold of the embedding backend (default 0.9)
+max_hours: 2               # stop before starting if the estimated time of all runs is longer (default 2)
+max_runs: 20               # stop before starting if the config describes more runs (default 20)
 ```
 
 A misspelled key is an error, not a silent default. `--semantic-backend` on the command line overrides
@@ -69,11 +71,26 @@ n: 200
 semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 ```
 
-`uv run python -m cli plan --config <yaml>` prints the runs without running anything: their results folders,
-the swept values, and which generation caches exist. `cli run` still runs one config at a time and stops with
-a pointer to `cli plan` when a config describes several runs. Results folders are named
-`<model>/<dataset>_<n>[_embedding]`, so a sweep whose runs would share a folder (for example two `nli_model`
-values) is rejected until results are keyed by the semantic setup.
+`uv run python -m cli run --config <yaml>` runs them one after the other; runs that need the same generation
+cache or NLI cache share it, so a sweep over `semantic_backend` on an existing cache makes no generation call.
+`uv run python -m cli plan --config <yaml>` prints the same runs without running anything: their results
+folders, the swept values, whether the generation cache exists (and whether its precision matches), and the
+time estimate below. Results folders are named `<model>/<dataset>_<n>[_embedding]`, so a sweep whose runs would
+share a folder (for example two `nli_model` values) is rejected until results are keyed by the semantic setup.
+
+**Time estimate and limits.** Before any work, `cli run` (and `cli plan`) estimates the time of all runs from
+timings that earlier runs stored (`common/estimate.py`):
+
+| Part | Timing used | Free when |
+|---|---|---|
+| generation | `seconds_per_question_last_run` in `data/<model>/*.meta.json` (same dataset, device, precision first) | the cache exists, or an earlier run of the sweep makes it |
+| NLI | `seconds_per_question` in `data/*/*.nli.<tag>.npz` (same setup; same model first) | no method uses NLI, or all questions are cached |
+| methods | `seconds_per_question` in `results/<model>/*/<method>.json` (same model, else the slowest other model) | the result file exists (unless `--force`) |
+
+A method that never ran and does not call the model counts as 0 (it only reads the cache); loading the model
+is not included. The run stops before any work if the estimate is above `max_hours` (default 2), the sweep
+has more than `max_runs` runs (default 20), or a needed timing is missing (estimate "unknown").
+`--max-hours` / `--max-runs` override the config, `--no-limit` starts anyway.
 
 **NLI cache.** SE and discrete SE read and update `data/<model>/<dataset>_<n>.nli.<tag>.npz`. The runner
 prints how many questions are already cached (`cache data/... (200/200 questions cached)`); with all of them

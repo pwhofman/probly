@@ -20,13 +20,16 @@ from __future__ import annotations
 
 import itertools
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from common.data import DATASETS
 from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
 from probly.representer.semantic_clustering.huggingface import DEFAULT_EMBEDDING_THRESHOLD
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 PRECISIONS = ("float32", "float16", "bfloat16")
 DEVICES = ("cpu", "mps", "cuda")
@@ -40,11 +43,20 @@ DEFAULTS: dict[str, Any] = {
     "nli_model": DEFAULT_NLI_MODEL,
     "nli_use_question": False,
     "embedding_threshold": DEFAULT_EMBEDDING_THRESHOLD,
+    "max_hours": 2.0,
+    "max_runs": 20,
 }
-"""Default of every optional key; the values reproduce the runs made before config v2."""
+"""Default of every optional key; the values reproduce the runs made before config v2.
+
+``max_hours`` and ``max_runs`` limit a whole sweep: ``cli run`` stops before any
+work when the estimated time or the number of runs is above them.
+"""
 
 NOT_EXPANDED = frozenset({"methods"})
 """Keys whose list value is one setting, not a sweep."""
+
+SWEEP_LIMITS = frozenset({"max_hours", "max_runs"})
+"""Keys that limit the whole sweep; they take a single value."""
 
 KNOWN_KEYS = frozenset(REQUIRED) | frozenset(DEFAULTS)
 
@@ -91,6 +103,10 @@ def expand(raw: dict[str, Any]) -> list[dict[str, Any]]:
         msg = f"unknown keys {unknown}; known: {sorted(KNOWN_KEYS)}"
         raise ValueError(msg)
 
+    lists = sorted(key for key in SWEEP_LIMITS if isinstance(raw.get(key), list))
+    if lists:
+        msg = f"{lists} limit the whole sweep and take a single value"
+        raise ValueError(msg)
     full = {key: raw[key] for key in REQUIRED} | {key: raw.get(key, default) for key, default in DEFAULTS.items()}
     options: dict[str, list[Any]] = {}
     for key, value in full.items():
@@ -146,6 +162,11 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
     if methods != "all" and not (isinstance(methods, list) and all(isinstance(m, str) for m in methods)):
         msg = f'methods must be "all" or a list of method names, got {methods!r}'
         raise TypeError(msg)
+    for key in SWEEP_LIMITS:
+        limit = config[key]
+        if isinstance(limit, bool) or not isinstance(limit, int | float) or limit <= 0:
+            msg = f"{key} must be a positive number, got {limit!r}"
+            raise ValueError(msg)
     threshold = config["embedding_threshold"]
     if isinstance(threshold, bool) or not isinstance(threshold, int | float) or not 0 < threshold <= 1:
         msg = f"embedding_threshold must be a number in (0, 1], got {threshold!r}"
@@ -153,7 +174,7 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def run_name(config: dict[str, Any]) -> str:
+def run_name(config: Mapping[str, Any]) -> str:
     """Results folder of a run below ``results/``, e.g. ``qwen0.5b/triviaqa_200``.
 
     The embedding backend gets its own folder (``..._embedding``), so it never
