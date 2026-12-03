@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from common.data import cache_path, load_jsonl
+from common.evaluate import ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
 import pandas as pd
 
@@ -32,7 +33,8 @@ class ScoreTable:
         model: Short model name, e.g. ``"qwen1.5b"``.
         run: Run folder name, e.g. ``"triviaqa_200"``.
         scores: One row per question (index = question id), one column per method.
-            Values are uncertainties (higher = more uncertain), as in CONTRACT.md.
+            Values are uncertainties (higher = more uncertain), as in CONTRACT.md;
+            failed questions are raised to rank most uncertain (``ranking_uncertainty``).
         correct: Whether the model's greedy answer was right, same index as ``scores``.
         info: Per method: ``seconds_per_question``, ``failed_fraction`` and
             ``probability`` (True if uncertainty = 1 - probability of being correct).
@@ -102,8 +104,9 @@ def load_score_table(
         except ValueError as error:
             skipped[name] = f"invalid file: {error}"
             continue
-        columns[name] = record["uncertainty"]
         failed = record["failed"]
+        # Failed rows ranked most uncertain, as in the summary tables (common/evaluate.py).
+        columns[name] = ranking_uncertainty(record["uncertainty"], failed).tolist()
         info[name] = {
             "seconds_per_question": float(record["seconds_per_question"]),
             "failed_fraction": sum(failed) / len(failed),
