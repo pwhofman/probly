@@ -285,7 +285,7 @@ def run(
     """Roll out a model of the demo from WeatherNext's public files, and write the demo's data.
 
     Downloads the initial conditions ``data`` and the checkpoints (name: file in WeatherNext's bucket),
-    rolls out ``--runs`` runs (8 unless given) of 16 steps (the demo's four days) of every checkpoint
+    rolls out ``--runs`` runs (32 unless given) of 16 steps (the demo's four days) of every checkpoint
     into ``results/<key>``, and writes the demo's data with ``pack.py``. The runs are the seeds 0, 1,
     ... and those already saved are kept, so more runs later only add the new seeds. With
     ``--check``, rolls out two steps of one run of the first checkpoint into ``cache/check/<key>``
@@ -301,7 +301,7 @@ def run(
     parser.add_argument("--check", action="store_true", help="roll out two steps of one run only, to test the setup")
     parser.add_argument("--downloads", type=Path, default=DOWNLOADS, help="where to keep WeatherNext's public files")
     parser.add_argument(
-        "--runs", type=int, default=8, help="runs per checkpoint (seeds 0, 1, ...; saved ones are kept)"
+        "--runs", type=int, default=32, help="runs per checkpoint (seeds 0, 1, ...; saved ones are kept)"
     )
     if also:
         parser.add_argument(
@@ -333,7 +333,7 @@ def main() -> None:
     parser.add_argument("--config", default="WeatherNextCyclones", help="a config of weathernext2/configs")
     parser.add_argument("--data", type=Path, required=True, help="WeatherNext's public initial conditions")
     parser.add_argument("--checkpoint", action="append", required=True, help="name=path, once per checkpoint")
-    parser.add_argument("--runs", type=int, default=8, help="runs per checkpoint (seeds 0, 1, ...)")
+    parser.add_argument("--runs", type=int, default=32, help="runs per checkpoint (seeds 0, 1, ...)")
     parser.add_argument("--steps", type=int, default=16, help="steps of 6 hours (16: the demo's four days)")
     parser.add_argument("--out", type=Path, required=True, help="the folder of the runs, e.g. results/full")
     args = parser.parse_args()

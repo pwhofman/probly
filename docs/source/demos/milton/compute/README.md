@@ -6,7 +6,7 @@ their uncertainty: the split into aleatoric and epistemic uncertainty, with prob
 `SecondOrderVarianceDecomposition`. The data is computed once, by hand, and committed; the page only
 looks values up.
 
-**Which runs are real.** The demo shows WeatherNext Cyclones, 8 runs of each of its four models,
+**Which runs are real.** The demo shows WeatherNext Cyclones, 32 runs of each of its four models,
 rolled out by `run_full.py` (`mock: false` in `data.js`). `mock_runs.py` makes up placeholder runs
 around Milton's real track, for working on the page without a GPU. Milton's observed track and
 landfall (IBTrACS) and the coastlines (Natural Earth) are real.
@@ -32,8 +32,9 @@ python docs/source/demos/milton/compute/run_full.py  # the runs: a GPU with 80 G
 python docs/source/demos/milton/compute/preview.py  # then open cache/preview.html
 ```
 
-`--runs 32` rolls out 32 runs per model instead of 8, keeping those already saved, so that less of
-the epistemic share comes by chance (about 2% instead of 10%). With `--also full_2022`, the script
+`--runs 8` rolls out 8 runs per model instead of 32, in a quarter of the time, but then more of the
+epistemic share comes by chance (about 10% instead of 2%). A larger `--runs` later keeps the runs
+already saved and only adds the new ones. With `--also full_2022`, the script
 also rolls out the four models as trained on data through 2022 into `results/full_2022`, after the
 demo's data is written: they are not in the demo, but compare the epistemic uncertainty of models
 trained with one year less of data.

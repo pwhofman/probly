@@ -18,7 +18,7 @@ What You See
 **The forecast.** WeatherNext 2 :cite:`aletSkillfulJoint2025` and WeatherNext Cyclones
 :cite:`aletOperationalTropical2026` forecast the weather of the whole globe in steps of 6 hours. Each
 is four models, trained independently, and every run of a model draws random noise of its own. The
-demo shows WeatherNext Cyclones at 0.25°, with 8 runs of each of its four models, all trained on
+demo shows WeatherNext Cyclones at 0.25°, with 32 runs of each of its four models, all trained on
 data from before 2024, so none of them has seen Milton.
 
 **The views.**
@@ -88,7 +88,7 @@ mean and variance:
    # every model as a predictor; ensemble_fn rolls out the runs of the seeds it is given, with
    # WeatherNext's own code and a model's forward pass (apply) and weights (compute/forecast.py)
    models = [WeatherNextPredictor(ensemble_fn=ensemble_of(apply, params)) for params in checkpoints]
-   runs = [representer(model, num_samples=8).represent(inputs, targets_template, forcings) for model in models]
+   runs = [representer(model, num_samples=32).represent(inputs, targets_template, forcings) for model in models]
 
    # the 10 m wind of every run: (models, runs, time, lat, lon)
    wind = np.stack(
@@ -111,14 +111,15 @@ fields of the steps before and after, rather than moving the storm.
 What the Split Can Say
 ^^^^^^^^^^^^^^^^^^^^^^
 
-**Some epistemic share comes by chance.** Eight runs pin a model's average down only roughly, so the
-models' averages differ even if the models were the same. With :math:`M` models of :math:`n` runs
-each, the epistemic share of the variance is then about :math:`(M-1)/(M(n-1)+M-1)`, here 3/31, about
-10%. Read epistemic shares near 10% as models that agree; for Milton, the epistemic share is only a
-little higher, so the four models mostly agree, and most of the uncertainty is aleatoric. More runs
+**Some epistemic share comes by chance.** Even 32 runs pin a model's average down only so far, so
+the models' averages differ even if the models were the same. With :math:`M` models of :math:`n` runs
+each, the epistemic share of the variance is then about :math:`(M-1)/(M(n-1)+M-1)`, here 3/127, about
+2%. Read epistemic shares near 2% as models that agree; for Milton, the epistemic share is about 5
+to 7% over the map, two to three times that, so the four models disagree a little, and most of the
+uncertainty is aleatoric. More runs
 per model would lower that floor.
 
-**The same seeds.** Every model draws the runs of the seeds 0 to 7, the same noise. Runs of different
+**The same seeds.** Every model draws the runs of the seeds 0 to 31, the same noise. Runs of different
 models with the same seed do not correlate more than runs with different seeds, so this does not
 make the models agree more than they do.
 
