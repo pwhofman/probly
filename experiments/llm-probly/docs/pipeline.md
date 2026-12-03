@@ -17,6 +17,7 @@
 | `generate`, `label` | one data step on its own (same options as `scripts/generate.py`, `scripts/label.py`) |
 | `compare`, `plot` | methods x models table and plots (`scripts/compare_models.py`, `scripts/plot_results.py`) |
 | `check-prefix --model m --small 200 --large 1000` | the first rows of a larger cache are the smaller cache |
+| `diff`, `compare-methods` | paired bootstrap between two methods / between every pair of several methods |
 
 `python -m scripts.<name>` still works the same.
 
@@ -136,7 +137,18 @@ of being correct, so ECE is computed. Template: `methods/dummy_random.py`.
 
 AUROC comes with a 95 % bootstrap interval. Ties in the uncertainty are broken randomly
 and averaged over 20 orders (AURC, PRR, rejection curves). PRR and ECE are checked against
-lm-polygraph's implementations in `tests/test_evaluate.py`.
+lm-polygraph's implementations in `tests/test_evaluate.py`. AUROC comes from
+`probly.metrics.roc_auc_score`, which equals scikit-learn's on every stored result; AURC and
+PRR are pinned on a fixed input, so a change in probly's `selective_prediction` shows up as a
+failing test. ECE stays our own: `probly.metrics.expected_calibration_error` bins the winning
+class of a multi-class prediction, which is a different quantity.
+
+**Failed questions.** A failed question stores uncertainty 1.0 (CONTRACT.md rule 3). On scales
+that go above 1 (`msp`, semantic entropy, `eig_val_laplacian`) that placeholder would rank it as
+fairly certain, so the ranking metrics (AUROC, AURC, PRR, the bootstraps, `diff`,
+`compare-methods`) first move failed questions just above the largest real score
+(`common.evaluate.ranking_uncertainty`). On scales up to 1 nothing changes, and ECE uses the
+stored values. The result files themselves are unchanged.
 
 Why PRR next to AURC: a bigger model is right more often, which alone improves AURC.
 PRR divides that out, so it shows whether the *ranking* got better.
@@ -188,6 +200,14 @@ Every `summary.md` compares each method with the best one of the run:
 
 "Tied" is the same test the selector uses before it picks the cheapest of the
 tied methods.
+
+**Several methods at once.** `compare-methods` prints the metrics of the chosen methods (AUROC with
+its interval, PRR, AURC, ECE, failed questions) and a pairwise table: the cell in row A and column B is
+the paired improvement of A over B with its 95 % interval, `*` when it excludes 0. Any results folder
+works, also `<run>_embedding`.
+
+    uv run python -m cli compare-methods --run qwen0.5b/triviaqa_200 --methods msp,semantic_entropy,p_true_zeroshot
+    uv run python -m cli compare-methods --run qwen1.5b/triviaqa_200_embedding --metric prr --out results/cmp.md
 
 ## Comparing models and plots
 

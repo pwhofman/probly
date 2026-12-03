@@ -15,22 +15,26 @@ from __future__ import annotations
 import argparse
 
 from common.data import cache_path, load_jsonl
-from common.evaluate import PairedDifference, paired_bootstrap
+from common.evaluate import PairedDifference, paired_bootstrap, ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
 
 
 def parse_run(run: str) -> tuple[str, str, int]:
-    """Split ``<model>/<dataset>_<n>`` into model, dataset and n.
+    """Split ``<model>/<dataset>_<n>[_<suffix>]`` into model, dataset and n.
+
+    A suffix after ``n`` (e.g. ``_embedding``) names another results folder of the same cache.
 
     Raises:
         ValueError: If the run name does not have that form.
     """
     model, _, rest = run.partition("/")
-    dataset, _, n = rest.rpartition("_")
-    if not model or not dataset or not n.isdigit():
+    parts = rest.split("_")
+    numbers = [i for i, part in enumerate(parts) if part.isdigit()]
+    if not model or not numbers or numbers[-1] == 0:
         msg = f"run must look like <model>/<dataset>_<n>, e.g. qwen0.5b/triviaqa_1000; got {run!r}"
         raise ValueError(msg)
-    return model, dataset, int(n)
+    i = numbers[-1]
+    return model, "_".join(parts[:i]), int(parts[i])
 
 
 def sentence(name_a: str, name_b: str, result: PairedDifference, run: str) -> str:
@@ -71,7 +75,13 @@ def main() -> None:
     correct = [row["correct"] for row in rows]
     a = load_scores(RESULTS_ROOT / args.run / f"{args.method_a}.json", expected_ids=ids)
     b = load_scores(RESULTS_ROOT / args.run / f"{args.method_b}.json", expected_ids=ids)
-    result = paired_bootstrap(a["uncertainty"], b["uncertainty"], correct, metric=args.metric, n_boot=args.n_boot)
+    result = paired_bootstrap(
+        ranking_uncertainty(a["uncertainty"], a["failed"]),
+        ranking_uncertainty(b["uncertainty"], b["failed"]),
+        correct,
+        metric=args.metric,
+        n_boot=args.n_boot,
+    )
     print(sentence(args.method_a, args.method_b, result, args.run))
 
 

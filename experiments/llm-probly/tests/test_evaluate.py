@@ -1,8 +1,23 @@
 from __future__ import annotations
 
-from common.evaluate import _rejection_area, aurc, auroc, bootstrap_auroc, ece, evaluate, kept_accuracy_curve, prr
+import json
+
+from common.data import cache_path, load_jsonl
+from common.evaluate import (
+    _rejection_area,
+    aurc,
+    auroc,
+    bootstrap_auroc,
+    ece,
+    evaluate,
+    kept_accuracy_curve,
+    prr,
+    ranking_uncertainty,
+)
+from common.io import RESULTS_ROOT
 import numpy as np
 import pytest
+from sklearn.metrics import roc_auc_score as sk_roc_auc_score
 
 CORRECT = np.array([True] * 12 + [False] * 38)
 
@@ -195,3 +210,54 @@ def test_perfect_kept_accuracy_curve_reaches_full_accuracy():
     _, accuracy = kept_accuracy_curve((~CORRECT).astype(float), CORRECT)
     assert accuracy[-1] == 1.0  # only the most confident (a correct) answer is left
     assert np.all(np.diff(accuracy) >= 0)  # never drops when wrong answers go first
+
+
+# ----- failed rows, probly.metrics equivalence and pinned values (evaluation PR) -----
+
+
+def test_failed_rows_rank_above_every_real_score_on_unbounded_scales():
+    ranked = ranking_uncertainty([3.0, 1.0, 0.2, 7.5], [False, True, False, False])
+    assert ranked[1] > 7.5
+    assert ranked[[0, 2, 3]].tolist() == [3.0, 0.2, 7.5]
+
+
+def test_failed_rows_keep_the_placeholder_on_scales_up_to_one():
+    assert ranking_uncertainty([0.3, 1.0, -0.4], [False, True, False]).tolist() == [0.3, 1.0, -0.4]
+    assert ranking_uncertainty([1.0, 1.0], [True, True]).tolist() == [1.0, 1.0]  # all failed: nothing to rank
+
+
+def test_non_finite_scores_count_as_failed():
+    # Review #138: a NaN among the real scores made the maximum NaN, so the failed row fell back to 1.0.
+    ranked = ranking_uncertainty([0.5, np.nan, 3.0, 1.0], [False, False, False, True])
+    assert np.isfinite(ranked).all()
+    assert ranked[1] > 3.0
+    assert ranked[3] > 3.0
+    assert ranked[[0, 2]].tolist() == [0.5, 3.0]
+    assert ranking_uncertainty([np.inf, 0.2], [False, False]).tolist() == [1.0, 0.2]
+    assert ranking_uncertainty([np.nan, np.nan], [False, True]).tolist() == [1.0, 1.0]
+
+
+def test_ranking_uncertainty_checks_the_shapes():
+    with pytest.raises(ValueError, match="equally long"):
+        ranking_uncertainty([0.1, 0.2], [False])
+
+
+def test_auroc_from_probly_equals_scikit_learn_on_stored_results():
+    rows = load_jsonl(cache_path("qwen0.5b", 200))
+    wrong = [not row["correct"] for row in rows]
+    correct = [row["correct"] for row in rows]
+    files = sorted((RESULTS_ROOT / "qwen0.5b" / "triviaqa_200").glob("*.json"))
+    assert len(files) >= 10
+    for path in files:
+        uncertainty = json.loads(path.read_text()).get("uncertainty")
+        if uncertainty is None or len(uncertainty) != len(rows):
+            continue  # e.g. *_details.json
+        assert auroc(uncertainty, correct) == pytest.approx(sk_roc_auc_score(wrong, uncertainty), abs=1e-12)
+
+
+def test_aurc_and_prr_are_pinned():
+    # Guards against silent changes in probly's selective_prediction (open upstream PR #688).
+    u = [0.9, 0.1, 0.5, 0.5, 0.7, 0.2, 0.8, 0.3]
+    c = [False, True, True, False, False, True, True, True]
+    assert aurc(u, c) == pytest.approx(0.1634353741496599, abs=1e-12)
+    assert prr(u, c) == pytest.approx(0.7794520547945208, abs=1e-12)

@@ -5,12 +5,18 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from common.evaluate import bootstrap_auroc, ece, evaluate, paired_bootstrap
+from common.evaluate import bootstrap_auroc, ece, evaluate, paired_bootstrap, ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
 from common.registry import REGISTRY
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from numpy.typing import ArrayLike
 
 EXPECTED_METHODS = (
     "likelihood_mean",
@@ -103,13 +109,14 @@ def summary_table(
         except ValueError as error:
             table.append({"method": method, "status": f"pending: {error}"})
             continue
-        uncertainties[method] = record["uncertainty"]
-        scores = evaluate(record["uncertainty"], correct)
+        ranked = ranking_uncertainty(record["uncertainty"], record["failed"])  # failed rows most uncertain
+        uncertainties[method] = ranked
+        scores = evaluate(ranked, correct)
         spec = REGISTRY.get(method)
         default = spec.probability if spec else method in PROBABILITY_METHODS
         is_probability = record.get("probability", default)
         calibration = ece(record["uncertainty"], correct) if is_probability else float("nan")
-        low, high = bootstrap_auroc(record["uncertainty"], correct, n_boot=n_boot)
+        low, high = bootstrap_auroc(ranked, correct, n_boot=n_boot)
         table.append(
             {
                 "method": method,
@@ -131,7 +138,7 @@ def summary_table(
 
 def add_paired_comparison(
     table: list[dict],
-    uncertainties: dict[str, list[float]],
+    uncertainties: Mapping[str, ArrayLike],
     correct: list[bool],
     n_boot: int = 1000,
 ) -> None:

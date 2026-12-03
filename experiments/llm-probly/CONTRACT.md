@@ -4,7 +4,8 @@ Every method saves one file: `results/qwen0.5b/<method>.json`
 
 1. Direction: higher = more uncertain. For reflexive methods, uncertainty = 1 - confidence.
 2. Raw values: store unnormalized scores. No rescaling.
-3. No missing values: if parsing fails, uncertainty = 1.0 and failed = true.
+3. No missing values: if parsing fails, uncertainty = 1.0 and failed = true. The evaluation ranks failed
+   questions as most uncertain (`common.evaluate.ranking_uncertainty`); the file keeps the 1.0.
 4. Same answer: all methods score the main (greedy) answer.
 5. Same question ids: `ids` in the same order as `id` in `data/qwen0.5b/triviaqa_50.jsonl`.
 
