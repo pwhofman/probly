@@ -38,7 +38,7 @@
   window.addEventListener("resize", widen);
   // until the data is in, a demo keeps about its room (demo.css), less where it has two columns
   for (const root of roots) {
-    if (root.clientWidth >= 43 * rem()) root.style.minHeight = "50rem";
+    if (root.clientWidth >= 53 * rem()) root.style.minHeight = "50rem";
   }
   // with scripts on, a <noscript>'s content is its HTML as text
   const fallbacks = new Map(roots.map((root) => [root, root.querySelector("noscript")?.textContent ?? ""]));
@@ -1124,14 +1124,30 @@
         if (fade.start) requestAnimationFrame(step);
       };
       if (!running) requestAnimationFrame(step);
-      enter();
+      enter([chart, stats, chartKey, legend]);
     };
-    // the panel's new content fades in
-    const enter = () => {
+    // what changes with the view cross-fades as the map does: a copy of it as it was fades out on top of
+    // it, while it fades in; what stays (the places, the box) stays put
+    const enter = (parts) => {
       if (reducedMotion()) return;
-      panel.classList.remove("milton-demo-enter");
-      void panel.offsetWidth; // restart the animation
-      panel.classList.add("milton-demo-enter");
+      for (const part of parts) {
+        part.parentElement.querySelectorAll(":scope > .milton-demo-ghost").forEach((old) => old.remove());
+        if (part.hidden || !part.offsetWidth) continue;
+        const ghost = part.cloneNode(true);
+        ghost.removeAttribute("id");
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.classList.add("milton-demo-ghost");
+        Object.assign(ghost.style, {
+          top: `${part.offsetTop}px`,
+          left: `${part.offsetLeft}px`,
+          width: `${part.offsetWidth}px`,
+          height: `${part.offsetHeight}px`,
+        });
+        part.after(ghost);
+        const timing = { duration: FADE, easing: "ease" };
+        ghost.animate([{ opacity: 1 }, { opacity: 0 }], timing).finished.then(() => ghost.remove(), () => ghost.remove());
+        part.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+      }
     };
     let sized = ""; // the width and pixel ratio the canvas is drawn at
     const resize = () => {
@@ -1144,7 +1160,15 @@
       canvas.width = Math.round(width * ratioPx);
       canvas.height = Math.round(height * ratioPx);
       canvas.style.height = `${height}px`;
+      fitPanel();
       draw();
+    };
+    // side by side, the panel ends where the map does: its chart takes the height that is left (or, if
+    // that is too little, the panel grows past the map)
+    const fitPanel = () => {
+      const beside = getComputedStyle(body).display === "grid";
+      panel.style.minHeight = beside && height ? `${height}px` : "";
+      panel.classList.toggle("milton-demo-fit", beside);
     };
 
     // -- pointing at the map ---------------------------------------------------------------------------
@@ -1654,7 +1678,7 @@
       if (view === state.view) return;
       // Decomposition and Better models turn into each other; the other views fade
       const turns = [state.view, view].every((key) => key === "split" || key === "agree");
-      if (turns) enter();
+      if (turns) enter([stats, chartKey, legend]); // the chart turns with the map
       else crossfade();
       state.view = view;
       if (!turns) agree = 0;
@@ -1742,8 +1766,13 @@
     for (const group of thumbs.keys()) reflow.observe(group);
     new ResizeObserver(() => {
       resize();
+      fitPanel();
       if (Math.abs((chart.clientWidth || 0) - chartWidth) > 1 || Math.abs((chart.clientHeight || 0) - chartHeight) > 1) update();
     }).observe(root);
+    // the chart's height changes with the panel's content too (its key shows in some views only)
+    new ResizeObserver(() => {
+      if (chart.clientHeight && Math.abs(chart.clientHeight - chartHeight) > 1) update();
+    }).observe(chart);
     // moved to a screen of another pixel ratio, without a resize: the map is drawn again, sharp
     const watchRatio = () => {
       window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener(

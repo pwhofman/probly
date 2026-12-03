@@ -361,7 +361,7 @@ span.milton-demo-epistemic {
    across both under them */
 .milton-demo-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   grid-template-areas:
     "stage panel"
     "time time"
@@ -394,7 +394,7 @@ span.milton-demo-epistemic {
 /* on a narrow screen, one column, with the time last: it sticks to the bottom of the screen while
    the demo is in view, so the four days are always in reach (a flex item can stick within the whole
    column; a grid item only within its own row) */
-@container (max-width: 40rem) {
+@container (max-width: 50rem) {
   .milton-demo-body {
     display: flex;
     flex-direction: column;
@@ -532,12 +532,8 @@ span.milton-demo-epistemic {
   font-size: 0.86rem;
 }
 
-/* across the whole demo, the clock fits next to the slider; next to the map, the chart is taller */
-@container (min-width: 40.01rem) {
-  .milton-demo .milton-demo-chart {
-    height: 12.5rem;
-  }
-
+/* across the whole demo, the clock fits next to the slider */
+@container (min-width: 50.01rem) {
   .milton-demo-time {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0.25rem 1rem;
@@ -928,21 +924,48 @@ span.milton-demo-epistemic {
   line-height: 1.5;
 }
 
-/* after a switch of view, the panel's new content fades in (the map cross-fades) */
-@keyframes milton-demo-enter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
+/* after a switch of view, what changes cross-fades: a copy of it as it was fades out on top (demo.js) */
+.milton-demo-spot,
+.milton-demo-stage {
+  position: relative;
 }
 
-.milton-demo-enter > * {
-  animation: milton-demo-enter 420ms var(--md-ease) both;
+/* the map's legend keeps the room of two lines, so the time under it does not jump with the view */
+.milton-demo-stage > .milton-demo-legend {
+  min-height: calc(2 * 1.35em + 0.35rem);
+  align-content: flex-start;
+}
+
+.milton-demo-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
+}
+
+/* side by side, the panel is as tall as the map (demo.js), and the chart takes what is left */
+.milton-demo-panel.milton-demo-fit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.milton-demo-fit .milton-demo-spot {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+/* beside the map, the chart's key goes: its colors are the numbers' under it */
+.milton-demo-fit .milton-demo-chart-key {
+  display: none;
+}
+
+.milton-demo .milton-demo-fit .milton-demo-chart {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 5rem;
 }
 
 /* the text under the demo on the landing page */
