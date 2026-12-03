@@ -1,3 +1,36 @@
+# The _binary_clf_curve helper below is adapted from scikit-learn
+# (sklearn/metrics/_ranking.py), distributed under the BSD 3-Clause License:
+#
+# BSD 3-Clause License
+#
+# Copyright (c) 2007-2026 The scikit-learn developers.
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# * Redistributions of source code must retain the above copyright notice, this
+#   list of conditions and the following disclaimer.
+#
+# * Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+# * Neither the name of the copyright holder nor the names of its
+#   contributors may be used to endorse or promote products derived from
+#   this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+# OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 """JAX implementation of Metrics.
 
 Note:
@@ -110,38 +143,41 @@ def jax_expected_calibration_error(y_prob: jax.Array, y_true: jax.Array, *, num_
 def _binary_clf_curve(y_true: jax.Array, y_score: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Count false and true positives at every score threshold, along the last axis.
 
-    Every distinct score ``s`` is a threshold, and a sample counts as predicted positive when its score is at
-    least ``s``. Working on the scores in ascending order, the samples at or above ``s`` are exactly those from
-    the first occurrence of ``s`` onward, so both counts follow from a prefix sum of the labels. The result
-    keeps the ``(..., n)`` shape: position ``i`` holds the counts for the ``i``-th largest score, and tied
-    scores share the same counts. For scores ``[0.9, 0.5, 0.5, 0.5, 0.2]`` the numbers of accepted samples are
-    ``[1, 4, 4, 4, 5]``, so a model that gives every sample the same score gets an AUROC of 0.5 regardless of
-    the order of the samples.
+    Adapted from scikit-learn's ``sklearn.metrics._ranking._binary_clf_curve`` (BSD-3-Clause, see header). Samples are
+    ranked by decreasing score and the counts after accepting each sample are recorded. Equal scores form a
+    single threshold: sklearn keeps only the last index of every run of equal scores, which makes the number
+    of thresholds depend on the data, whereas this batched version maps every sample to the last index of its
+    run and keeps the ``(..., n)`` shape. For scores ``[0.9, 0.5, 0.5, 0.5, 0.2]`` the threshold indices are
+    ``[0, 3, 3, 3, 4]``. Reading the counts per sample instead would let the sort order among tied samples
+    decide the curve, and identical scores could then yield an AUROC of 1.0 or 0.0 instead of 0.5.
 
     Args:
         y_true: Binary labels of shape ``(..., n)``.
         y_score: Scores of shape ``(..., n)``.
 
     Returns:
-        fps: False positives at each threshold, shape ``(..., n)``.
-        tps: True positives at each threshold, shape ``(..., n)``.
+        fps: False positives after each threshold, shape ``(..., n)``.
+        tps: True positives after each threshold, shape ``(..., n)``.
         thresholds: Scores in decreasing order, shape ``(..., n)``.
     """
     n = y_score.shape[-1]
-    order = jnp.argsort(y_score, axis=-1)
-    scores_up = jnp.take_along_axis(y_score, order, axis=-1)
-    labels_up = jnp.take_along_axis(y_true, order, axis=-1)
+    # Sort scores and corresponding truth values.
+    desc_score_indices = jnp.flip(jnp.argsort(y_score, axis=-1, stable=True), axis=-1)
+    y_score = jnp.take_along_axis(y_score, desc_score_indices, axis=-1)
+    y_true = jnp.take_along_axis(y_true, desc_score_indices, axis=-1)
 
-    # Index where the block of equal scores containing each position starts.
-    first = jnp.ones((*scores_up.shape[:-1], 1), dtype=bool)
-    starts_block = jnp.concatenate([first, scores_up[..., 1:] != scores_up[..., :-1]], axis=-1)
-    block_start = jax.lax.cummax(jnp.where(starts_block, jnp.arange(n), 0), axis=scores_up.ndim - 1)
+    # y_score typically has many tied values. A distinct value ends where the next score differs, and the end
+    # of the curve is always a threshold. The running minimum from the right turns these ends into the
+    # threshold index of every position.
+    end = jnp.ones((*y_score.shape[:-1], 1), dtype=bool)
+    is_distinct_value = jnp.concatenate([y_score[..., 1:] != y_score[..., :-1], end], axis=-1)
+    threshold_idxs = jnp.where(is_distinct_value, jnp.arange(n), n - 1)
+    threshold_idxs = jax.lax.cummin(threshold_idxs, axis=threshold_idxs.ndim - 1, reverse=True)
 
-    # Positives strictly below each block, via an exclusive prefix sum of the labels.
-    positives_below = jnp.cumsum(labels_up, axis=-1) - labels_up
-    tps_up = labels_up.sum(axis=-1, keepdims=True) - jnp.take_along_axis(positives_below, block_start, axis=-1)
-    fps_up = (n - block_start) - tps_up
-    return jnp.flip(fps_up, axis=-1), jnp.flip(tps_up, axis=-1), jnp.flip(scores_up, axis=-1)
+    # Accumulate the true positives with decreasing threshold.
+    tps = jnp.take_along_axis(jnp.cumsum(y_true, axis=-1), threshold_idxs, axis=-1)
+    fps = 1 + threshold_idxs - tps
+    return fps, tps, y_score
 
 
 @precision_recall_curve.register((jax.Array, Tracer))
