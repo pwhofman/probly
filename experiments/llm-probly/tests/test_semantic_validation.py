@@ -27,7 +27,7 @@ VECTORS = {"Paris": PARIS, "It is Paris.": PARAPHRASE, "Lyon": LYON}
 class FakeEmbeddingModel:
     """Sentence-transformer stand-in that looks up fixed vectors, so no model is downloaded."""
 
-    def encode(self, sentences: list[str], **kwargs: object) -> torch.Tensor:  # noqa: ARG002
+    def encode(self, sentences: list[str], **kwargs: object) -> torch.Tensor:
         return torch.tensor([VECTORS[s] for s in sentences], dtype=torch.float32)
 
 
