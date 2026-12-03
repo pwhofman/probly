@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 
 from common.data import DATASETS, DEFAULT_SEED, INSTRUCTION, MMLU_INSTRUCTION, cache_path, load_jsonl, load_questions
 from common.generation import generate_answers, stop_at_newline_config
+from common.models import hf_ids
 import torch
 import transformers
 from transformers import set_seed
@@ -46,15 +47,7 @@ from probly.representer.sampler.huggingface import load_model
 if TYPE_CHECKING:
     from pathlib import Path
 
-MODELS = {
-    "smollm2": "HuggingFaceTB/SmolLM2-135M-Instruct",
-    "qwen0.5b": "Qwen/Qwen2.5-0.5B-Instruct",
-    "qwen1.5b": "Qwen/Qwen2.5-1.5B-Instruct",
-    "qwen3b": "Qwen/Qwen2.5-3B-Instruct",
-    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
-    # second model family: open weights, no Hugging Face login needed
-    "smollm2-1.7b": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
-}
+MODELS = hf_ids()  # short name -> Hugging Face id, from configs/models.yaml
 PRECISIONS = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 
 NUM_SAMPLES = 10
