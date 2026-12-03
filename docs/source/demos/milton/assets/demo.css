@@ -747,11 +747,6 @@ span.milton-demo-epistemic {
   font-weight: 700;
 }
 
-.milton-demo-spot-unit {
-  color: var(--md-muted);
-  font-size: 0.75rem;
-}
-
 .milton-demo-chart {
   display: block;
   width: 100%;

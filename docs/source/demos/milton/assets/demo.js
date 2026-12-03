@@ -537,8 +537,7 @@
     const spot = el("div", "milton-demo-spot");
     const spotHead = el("div", "milton-demo-spot-head");
     const spotName = el("span", "milton-demo-spot-name");
-    const spotUnit = el("span", "milton-demo-spot-unit");
-    spotHead.append(spotName, spotUnit);
+    spotHead.append(spotName);
     const chart = svg("svg", { class: "milton-demo-chart", role: "img" });
     const stats = el("dl", "milton-demo-stats simple"); // "simple": furo indents the dd of other lists
     const chartKey = el("div", "milton-demo-legend milton-demo-chart-key"); // the chart's, where it needs one
@@ -1306,7 +1305,7 @@
     // -- the chart of a spot over time ------------------------------------------------------------------
     let chartWidth = 0;
     let chartHeight = 152; // the chart's height in demo.css, taller next to the map
-    const pad = { left: 30, right: 10, top: 8, bottom: 20 };
+    const pad = { left: 44, right: 10, top: 8, bottom: 20 }; // left: the ticks and the y-axis label
     let cursor = null;
     let chartX = () => 0;
     // the charts' scales, the same for every place and model, so that switching shows which is higher
@@ -1393,7 +1392,10 @@
       chart.append(cursor);
       placeCursor();
       const unit = view === "split" || view === "agree" ? "variance of the wind, (m/s)²" : "wind at 10 m, m/s";
-      spotUnit.textContent = unit;
+      // the y axis's label, turned along it
+      const label = svg("text", { class: "label", "text-anchor": "middle", transform: `translate(10 ${(pad.top + innerH / 2).toFixed(1)}) rotate(-90)` });
+      label.textContent = view === "split" || view === "agree" ? "variance, (m/s)²" : "wind, m/s";
+      chart.append(label);
       spotName.textContent = s.name;
       chart.setAttribute("aria-label", `${s.name}: ${unit}, over four days`);
       return s;
