@@ -13,6 +13,7 @@ Run from ``experiments/llm-probly``::
     uv run python -m cli check-prefix --model qwen0.5b --small 200 --large 1000
     uv run python -m cli diff --run qwen0.5b/triviaqa_1000 likelihood_mean msp   # is A better than B?
     uv run python -m cli compare-methods --run qwen0.5b/triviaqa_200 --methods msp,semantic_entropy  # pairwise table
+    uv run python -m cli support                                     # support level of every method-model pair
     uv run python -m cli report                                                   # results/report.md + .html
 
 ``uv run python -m cli <command> --help`` shows the options of each command.
@@ -40,6 +41,7 @@ STEP_COMMANDS = {
     "check-prefix": "scripts.check_prefix",
     "diff": "scripts.diff_methods",
     "compare-methods": "scripts.compare_methods",
+    "support": "common.support",
     "report": "scripts.report",
 }
 

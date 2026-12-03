@@ -72,3 +72,10 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 |---|---|---|---|
 | 3 Dec | Failed questions are ranked most uncertain in the ranking metrics (just above the largest real score); the stored placeholder 1.0 and the file contract stay. | 1.0 lies inside or below the range of unbounded scores (`msp`, SE, `eig_val_laplacian` >= 1), so a failed question looked certain there. Tables change only where such a method failed (none today). | evaluation PR, [pipeline.md](pipeline.md#metrics) |
 | 3 Dec | AUROC uses `probly.metrics.roc_auc_score`; ECE keeps our binary-probability definition; AURC/PRR are pinned by a test. | probly's AUROC equals scikit-learn's on all 174 stored result files (max difference 2e-16); probly's ECE measures the winning-class confidence of a multi-class prediction; open upstream PR #688 may change `selective_prediction`. | evaluation PR |
+
+## Support levels
+
+| date | decision | why | where |
+|---|---|---|---|
+| 3 Dec | Support level 0-3 per method-model pair from automated checks only (`common/support.py`); every check is pass, fail or pending; the level counts passes only, the bracketed ceiling shows what pending checks hold back; README claim and report section are generated from it. | A level is a claim; "not implemented yet" must neither downgrade a full run silently nor count as validated (plan 4.5). | PR 3, [support.md](support.md) |
+| 3 Dec | Checks that need a model are recorded in `results/validation/<model>.json` (`record_check`); the existing sanity runs count as records. Log-prob agreement applies to every method that reads log-probs (not only the baselines); MMLU labels count as checked (exact letter). | One file format lets every person add their check without touching support.py; a method that reads log-probs depends on them as much as a baseline does. | PR 3 |

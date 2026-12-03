@@ -33,7 +33,8 @@ from typing import TYPE_CHECKING
 from common.data import cache_path, load_jsonl
 from common.io import RESULTS_ROOT
 from common.registry import REGISTRY
-from common.summary import MODEL_ORDER, summary_table
+from common.summary import model_key, summary_table
+from common.support import LEGEND, matrix_table, open_checks, support_matrix
 from scripts.run_benchmark import add_registry_columns
 
 if TYPE_CHECKING:
@@ -75,11 +76,6 @@ class RunReport:
     def name(self) -> str:
         """``<model>/<dataset>_<n>``, the results folder."""
         return f"{self.model}/{self.dataset}_{self.n}"
-
-
-def model_key(model: str) -> tuple[int, str]:
-    """Sort key: the Qwen sizes in order, other families after them."""
-    return (MODEL_ORDER.index(model), model) if model in MODEL_ORDER else (len(MODEL_ORDER), model)
 
 
 def find_runs(results_root: Path = RESULTS_ROOT, min_n: int = 100) -> list[tuple[str, str, int]]:
@@ -246,6 +242,18 @@ INTRO = [
 ]
 
 
+def support_section() -> tuple[list[str], list[list[str]], list[str]]:
+    """Support-level matrix of the comparison run and the checks not passed yet (``common/support.py``)."""
+    pairs = support_matrix(f"{COMPARE_RUN[0]}_{COMPARE_RUN[1]}")
+    header, cells = matrix_table(pairs)
+    open_lines = [
+        "Checks not passed yet:",
+        "",
+        *(f"- {name}: {count} pairs" for name, count in open_checks(pairs).items()),
+    ]
+    return header, cells, open_lines
+
+
 def to_markdown(runs: list[RunReport], n_boot: int) -> str:
     """The whole report as Markdown."""
     stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -260,6 +268,9 @@ def to_markdown(runs: list[RunReport], n_boot: int) -> str:
     if cells:
         lines += [f"## Methods x models, {COMPARE_RUN[0]} {COMPARE_RUN[1]} (AUROC, best per model in bold)", ""]
         lines += [*markdown_table(header, cells, bold), ""]
+    support_header, support_cells, open_lines = support_section()
+    lines += [f"## Support levels, {COMPARE_RUN[0]} {COMPARE_RUN[1]}", "", LEGEND, ""]
+    lines += [*markdown_table(support_header, support_cells), "", *open_lines, ""]
     for run in runs:
         lines += [f"## {run.name}", "", f"Accuracy {run.accuracy:.3f}, {run.settings}.", ""]
         lines += [*markdown_table(*run_rows(run)), ""]
@@ -325,6 +336,13 @@ def to_html(runs: list[RunReport], n_boot: int) -> str:
             f"<h2>Methods x models, {COMPARE_RUN[0]} {COMPARE_RUN[1]} (AUROC, best per model in bold)</h2>",
             html_table(header, cells, bold=bold),
         ]
+    support_header, support_cells, open_lines = support_section()
+    parts += [
+        f"<h2>Support levels, {COMPARE_RUN[0]} {COMPARE_RUN[1]}</h2>",
+        f'<p class="note">{html.escape(LEGEND)}</p>',
+        html_table(support_header, support_cells),
+        "<ul>" + "".join(f"<li>{html.escape(line[2:])}</li>" for line in open_lines if line.startswith("- ")) + "</ul>",
+    ]
     for run in runs:
         header, cells = run_rows(run)
         classes = [row_class(str(row["vs_best"]), row["method"] == run.pick) for _, row in run.table.iterrows()]

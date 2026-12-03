@@ -107,3 +107,11 @@ To turn a raw score into a confidence, the API calls `selector.profile.confidenc
 - `none`: `1 - u` for probability methods; an error for raw scores (msp, SE, ...), which need calibration first
 
 Rules: fields are only added in a new `schema_version`; missing or unknown fields make `load_profile()` fail.
+
+## Validation records
+
+`results/validation/<model>.json` holds the outcome of checks that need a model run, for the
+support levels (`common/support.py`, `docs/support.md`):
+`{"model": "qwen0.5b", "checks": {"<name>": {"passed": true, "value": 3e-05, "source": "...", "date": "2026-12-03"}}}`.
+Names: `logprob_agreement`, `semantic_probe:<semantic tag>`, `label_check:<dataset>`,
+`sanity_auroc:<method>`. Write them with `common.support.record_check`.
