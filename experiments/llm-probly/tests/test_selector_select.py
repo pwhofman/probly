@@ -13,6 +13,7 @@ import pytest
 from selector import select as select_module
 from selector.profile import load_profile, save_profile
 from selector.select import (
+    NoMethodBeatsRandomError,
     Selection,
     build_profile,
     explain,
@@ -273,3 +274,18 @@ def test_quality_guard_keeps_a_random_cheap_method_from_being_chosen() -> None:
 def test_no_method_above_the_guard_raises() -> None:
     with pytest.raises(ValueError, match="better than random"):
         select_method(make_table(), REGISTRY, access="text_only", n_boot=50, min_auroc_low=0.99)
+
+
+def test_no_method_above_the_guard_raises_its_own_error() -> None:
+    with pytest.raises(NoMethodBeatsRandomError):
+        select_method(make_table(), REGISTRY, n_boot=50, min_auroc_low=0.99)
+
+
+def test_main_prints_no_pick_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two models, both without a method above the guard: two lines, no traceback.
+    run_main(monkeypatch, tmp_path, "--models", "m,m2", "--min-auroc-low", "0.99")
+    out = capsys.readouterr().out
+    assert "m: no pick, no method is better than random" in out
+    assert "m2: no pick, no method is better than random" in out

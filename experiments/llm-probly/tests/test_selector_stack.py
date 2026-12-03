@@ -73,10 +73,12 @@ def test_stack_is_chosen_when_significantly_better_and_within_budget() -> None:
     report, reason = consider_stack(selection, calibration, held_out, n_boot=200)
     assert report is not None
     assert "significantly better" in reason
-    # msp (1) + p_true_zeroshot (1 extra call) + lexical_similarity (10 samples) = 12
-    report, reason = consider_stack(selection, calibration, held_out, max_cost=11, n_boot=200)
+    # Members: msp and p_true_zeroshot; lexical_similarity is random (below the guard), so left out.
+    assert sorted(report.methods) == ["msp", "p_true_zeroshot"]
+    # msp (1) + p_true_zeroshot (1 extra call) = 2
+    report, reason = consider_stack(selection, calibration, held_out, max_cost=1, n_boot=200)
     assert report is None
-    assert "above the budget 11" in reason
+    assert "above the budget 1" in reason
 
 
 def test_stack_is_not_chosen_without_a_held_out_gain() -> None:
@@ -98,10 +100,10 @@ def test_stack_profile_saves_loads_and_gives_a_confidence(tmp_path: Path) -> Non
     assert report is not None
     profile = build_stack_profile(report, selection, table, SPLIT, reason, model_id="org/m", n_boot=200)
     assert profile.method.name == STACK
-    assert profile.method.cost == 12
+    assert profile.method.cost == 2  # msp + one p(True) call; the random member is left out
     assert profile.method.access == "logprobs"
     assert profile.held_out_metrics is not None
-    assert profile.held_out_metrics.auroc > max(profile.candidates[m].auroc for m in MEMBERS)
+    assert profile.held_out_metrics.auroc > max(profile.candidates[m].auroc for m in report.methods)
 
     loaded = load_profile(save_profile(profile, tmp_path / "m.json"))
     u = stack_uncertainty(loaded.method.parameters, {"msp": 12.0, "p_true_zeroshot": 0.1, "lexical_similarity": 0.0})

@@ -74,6 +74,15 @@ COST_MODES: tuple[str, ...] = get_args(CostMode)
 # 100 calibration questions let a weak cheap method count as tied with the best.
 DEFAULT_MIN_AUROC_LOW = 0.5
 
+
+class NoMethodBeatsRandomError(ValueError):
+    """No candidate passes the quality guard: no method is better than random for this model.
+
+    A ``ValueError``, so existing callers keep working; the CLIs catch it, print one line
+    and go on with the next model.
+    """
+
+
 ALLOWED_ACCESS = {level: set(ACCESS_LEVELS[: i + 1]) for i, level in enumerate(ACCESS_LEVELS)}
 
 
@@ -215,7 +224,8 @@ def select_method(
 
     Raises:
         ValueError: If ``cost_mode`` is unknown, ``budget`` has no ``max_cost``, no method is
-            left after filtering, or no method passes the quality guard.
+            left after filtering, or no method passes the quality guard
+            (``NoMethodBeatsRandomError``, a ``ValueError``).
     """
     if cost_mode not in COST_MODES:
         msg = f"cost_mode must be one of {COST_MODES}, got {cost_mode!r}"
@@ -249,7 +259,7 @@ def select_method(
             f"{table.model}: no method is better than random (AUROC interval above {min_auroc_low}); "
             f"best is {best} with interval low {ranking.loc[best, 'auroc_low']:.3f}"
         )
-        raise ValueError(msg)
+        raise NoMethodBeatsRandomError(msg)
     # Cheapest in the pool; equal cost -> higher AUROC; equal AUROC -> name (stable).
     chosen = min(pool, key=lambda m: (registry[m]["cost"], -ranking.loc[m, "auroc"], m))
 
@@ -364,6 +374,9 @@ def consider_stack(
     has a 95 % interval above 0, and its combined cost (shared samples and NLI counted once,
     ``common.registry.combined_cost``) fits the budget.
 
+    The members are the candidates above the quality guard (``dummy_random`` and the
+    methods not better than random are left out), so the stack is cleaner and cheaper.
+
     Args:
         selection: The single-method selection on the calibration part.
         calibration: The calibration part (the stack is fitted here).
@@ -377,7 +390,8 @@ def consider_stack(
     """
     from selector.combine import compare_stack  # noqa: PLC0415 - selector.combine imports this module
 
-    members = [str(m) for m in selection.ranking.index]
+    # Members: the candidates that pass the quality guard; dummy_random never adds signal.
+    members = [str(m) for m in selection.ranking.index if m not in selection.below_guard and m != "dummy_random"]
     if len(members) < 2:
         return None, "stack not considered: fewer than two candidate methods"
     cost = combined_cost(members).total
@@ -571,15 +585,19 @@ def main() -> None:
     for model in args.models.split(","):
         table = load_score_table(model, args.dataset, args.n)
         split = make_split(table, args.calibration_size, args.seed)
-        selection = select_method(
-            subset(table, split.calibration),
-            access=args.access,
-            max_cost=args.max_cost,
-            n_boot=args.n_boot,
-            seed=args.seed,
-            cost_mode=args.cost_mode,
-            min_auroc_low=args.min_auroc_low,
-        )
+        try:
+            selection = select_method(
+                subset(table, split.calibration),
+                access=args.access,
+                max_cost=args.max_cost,
+                n_boot=args.n_boot,
+                seed=args.seed,
+                cost_mode=args.cost_mode,
+                min_auroc_low=args.min_auroc_low,
+            )
+        except NoMethodBeatsRandomError:
+            print(f"{model}: no pick, no method is better than random\n")
+            continue
         print_selection(selection, DEFAULT_REGISTRY)
         stack = None
         if args.stack:
