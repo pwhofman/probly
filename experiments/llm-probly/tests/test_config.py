@@ -7,6 +7,7 @@ from pathlib import Path
 import cli
 from common.config import DEFAULTS, expand, read_config, run_name, swept_keys
 import pytest
+import yaml
 
 from scripts import run_benchmark
 
@@ -112,3 +113,12 @@ def test_cli_plan_stops_on_a_wrong_config(tmp_path, text, match):
     path.write_text(text)
     with pytest.raises(SystemExit, match=match):
         cli.main(["plan", "--config", str(path)])
+
+
+def test_the_sweep_example_in_the_module_docstring_works():
+    import common.config  # noqa: PLC0415
+
+    doc = common.config.__doc__ or ""
+    block = doc.split("::\n\n", 1)[1].split("\n\n", 1)[0]
+    raw = yaml.safe_load("\n".join(line[4:] for line in block.splitlines()))
+    assert len(expand(raw)) == 4

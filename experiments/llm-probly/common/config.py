@@ -9,11 +9,13 @@ product), for example::
     model: [qwen0.5b, qwen1.5b]
     dataset: triviaqa
     n: 200
-    nli_model: [deberta-large, deberta-base]   # 2 x 2 = 4 runs
+    semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 
 ``methods`` keeps its meaning: a list there selects methods for every run and
-is never expanded. ``python -m cli plan --config <yaml>`` prints the runs a
-config describes without running anything.
+is never expanded. A sweep whose runs would share a results folder (for example
+two ``nli_model`` values, until results are keyed by the semantic setup) is
+rejected. ``python -m cli plan --config <yaml>`` prints the runs a config
+describes without running anything.
 """
 
 from __future__ import annotations
