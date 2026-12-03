@@ -19,10 +19,26 @@
 (() => {
   const roots = [...document.querySelectorAll(".milton-demo")];
   if (!roots.length) return;
+  // in furo's docs, on a wide screen, a demo grows to the right past the text, up to 2rem from the
+  // window's edge and 64rem in all, so that its map and panel fit side by side (demo.css)
+  const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const widen = () => {
+    for (const root of roots) {
+      const content = root.closest(".content");
+      if (!content || window.innerWidth < 63 * rem()) {
+        root.style.width = "";
+        continue;
+      }
+      const column = root.parentElement.getBoundingClientRect();
+      const room = document.documentElement.clientWidth - 2 * rem() - column.right;
+      root.style.width = `${Math.round(Math.min(column.width + Math.max(0, room), 64 * rem()))}px`;
+    }
+  };
+  widen();
+  window.addEventListener("resize", widen);
   // until the data is in, a demo keeps about its room (demo.css), less where it has two columns
   for (const root of roots) {
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    if (root.clientWidth >= 49 * rem) root.style.minHeight = "50rem";
+    if (root.clientWidth >= 43 * rem()) root.style.minHeight = "50rem";
   }
   // with scripts on, a <noscript>'s content is its HTML as text
   const fallbacks = new Map(roots.map((root) => [root, root.querySelector("noscript")?.textContent ?? ""]));
@@ -524,7 +540,7 @@
     const spotUnit = el("span", "milton-demo-spot-unit");
     spotHead.append(spotName, spotUnit);
     const chart = svg("svg", { class: "milton-demo-chart", role: "img" });
-    const stats = el("dl", "milton-demo-stats");
+    const stats = el("dl", "milton-demo-stats simple"); // "simple": furo indents the dd of other lists
     const chartKey = el("div", "milton-demo-legend milton-demo-chart-key"); // the chart's, where it needs one
     spot.append(spotHead, chart, stats, chartKey);
     const note = el("p", "milton-demo-note");

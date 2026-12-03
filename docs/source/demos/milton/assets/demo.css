@@ -25,6 +25,7 @@
   --md-red: #ff2763;
   --md-blue: #285bff;
 
+  box-sizing: border-box;
   clear: both;
   margin: 1.5rem 0 0.75rem;
   padding: 1rem 1.25rem 1.25rem;
@@ -35,6 +36,7 @@
   color: var(--md-text);
   container-type: inline-size; /* the layout follows the demo's width, not the window's */
   font-variant-numeric: tabular-nums;
+  text-align: left; /* not the landing page's centered text */
 }
 
 /* the logo's inks, dark enough to read as text: for the words aleatoric and epistemic, in the demo
@@ -334,11 +336,32 @@ span.milton-demo-epistemic {
 
 /* -- the layout: the map and its timeline, and the panel ------------------------------------------- */
 
+/* in furo's docs: the page's content scrolls sideways (overflow: auto) for wide tables. On a narrow
+   screen, that would make the time stick within the content rather than the screen, so the content
+   clips instead. On a wide screen, the demo grows to the right, past the text, up to 2rem from the
+   window's edge (demo.js sets its width; the page's own table of contents, on the right, makes room),
+   so that the map and the panel fit side by side; the content then lets it out. */
+.content:has(.milton-demo) {
+  overflow-x: clip;
+}
+
+@media (min-width: 63em) {
+  .content:has(.milton-demo) {
+    overflow: visible;
+  }
+}
+
+@media (min-width: 82em) {
+  .page:has(.milton-demo) .toc-drawer {
+    display: none;
+  }
+}
+
 /* where there is room, the map and the panel side by side, and the time, the landfalls and the note
    across both under them */
 .milton-demo-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   grid-template-areas:
     "stage panel"
     "time time"
@@ -371,7 +394,7 @@ span.milton-demo-epistemic {
 /* on a narrow screen, one column, with the time last: it sticks to the bottom of the screen while
    the demo is in view, so the four days are always in reach (a flex item can stick within the whole
    column; a grid item only within its own row) */
-@container (max-width: 46rem) {
+@container (max-width: 40rem) {
   .milton-demo-body {
     display: flex;
     flex-direction: column;
@@ -510,7 +533,7 @@ span.milton-demo-epistemic {
 }
 
 /* across the whole demo, the clock fits next to the slider; next to the map, the chart is taller */
-@container (min-width: 46.01rem) {
+@container (min-width: 40.01rem) {
   .milton-demo .milton-demo-chart {
     height: 12.5rem;
   }
