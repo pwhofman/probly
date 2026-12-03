@@ -116,6 +116,20 @@ span.milton-demo-epistemic {
   margin-bottom: 0.9rem;
 }
 
+/* the toggles sit between the views and the info button; on a narrow screen, in a row of their own
+   under them */
+.milton-demo-bar > .milton-demo-toggles {
+  margin-left: auto;
+}
+
+@container (max-width: 40rem) {
+  .milton-demo-bar > .milton-demo-toggles {
+    order: 3;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
 .milton-demo-switches {
   display: flex;
   flex-wrap: wrap;
@@ -320,22 +334,67 @@ span.milton-demo-epistemic {
 
 /* -- the layout: the map and its timeline, and the panel ------------------------------------------- */
 
+/* where there is room, the map and the panel side by side, and the time, the landfalls and the note
+   across both under them */
 .milton-demo-body {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 1.25rem;
+  grid-template-areas:
+    "stage panel"
+    "time time"
+    "shore shore"
+    "note note";
+  gap: 0.9rem 1.25rem;
   align-items: start;
 }
 
+.milton-demo-stage {
+  grid-area: stage;
+}
+
+.milton-demo-panel {
+  grid-area: panel;
+}
+
+.milton-demo-time {
+  grid-area: time;
+}
+
+.milton-demo-shore {
+  grid-area: shore;
+}
+
+.milton-demo-body > .milton-demo-note {
+  grid-area: note;
+}
+
+/* on a narrow screen, one column, with the time last: it sticks to the bottom of the screen while
+   the demo is in view, so the four days are always in reach (a flex item can stick within the whole
+   column; a grid item only within its own row) */
 @container (max-width: 46rem) {
   .milton-demo-body {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.9rem;
+  }
+
+  .milton-demo-time {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    margin: 0 -0.5rem;
+    padding: 0.5rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom, 0px));
+    border: 1px solid var(--md-border);
+    border-radius: var(--md-radius-small);
+    background: var(--md-surface);
+    box-shadow: var(--md-shadow);
   }
 }
 
 .milton-demo-stage {
   display: grid;
-  gap: 0.7rem;
+  gap: 0.6rem;
   min-width: 0;
 }
 
@@ -450,6 +509,24 @@ span.milton-demo-epistemic {
   font-size: 0.86rem;
 }
 
+/* across the whole demo, the clock fits next to the slider; next to the map, the chart is taller */
+@container (min-width: 46.01rem) {
+  .milton-demo .milton-demo-chart {
+    height: 12.5rem;
+  }
+
+  .milton-demo-time {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.25rem 1rem;
+  }
+
+  .milton-demo-now {
+    grid-column: auto;
+    align-self: start;
+    padding-top: 0.1rem;
+  }
+}
+
 .milton-demo-clock {
   color: var(--md-text);
   font-weight: 600;
@@ -486,7 +563,7 @@ span.milton-demo-epistemic {
   pointer-events: none;
 }
 
-.milton-demo-toggle span {
+.milton-demo-toggle input + span {
   position: relative;
   width: 2rem;
   height: 1.15rem;
@@ -495,7 +572,7 @@ span.milton-demo-epistemic {
   transition: background var(--md-duration) var(--md-ease);
 }
 
-.milton-demo-toggle span::after {
+.milton-demo-toggle input + span::after {
   content: "";
   position: absolute;
   top: 0.15rem;
@@ -526,26 +603,6 @@ span.milton-demo-epistemic {
   display: grid;
   gap: 0.8rem;
   min-width: 0;
-}
-
-.milton-demo-title {
-  margin: 0;
-  padding: 0; /* no heading style of the page's theme */
-  font-size: 1.12rem;
-  font-weight: 700;
-  line-height: 1.3;
-  text-wrap: balance;
-}
-
-.milton-demo-lead {
-  margin: -0.35rem 0 0;
-  color: var(--md-muted);
-  font-size: 0.9rem;
-  line-height: 1.55;
-}
-
-.milton-demo-lead strong {
-  color: var(--md-text);
 }
 
 /* where the runs come ashore, under the map in All runs and Decomposition */
@@ -842,7 +899,7 @@ span.milton-demo-epistemic {
 }
 
 .milton-demo-note {
-  margin: 1rem 0 0;
+  margin: 0;
   color: var(--md-muted);
   font-size: 0.78rem;
   line-height: 1.5;

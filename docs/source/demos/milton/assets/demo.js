@@ -410,8 +410,7 @@
     info.type = "button";
     info.setAttribute("aria-expanded", "false");
     info.setAttribute("aria-label", "About WeatherNext and this demo");
-    switches.append(info);
-    bar.append(viewSwitch, switches);
+    bar.append(viewSwitch, switches); // the toggles go in front of the info button, below
 
     // the about text slides open: a grid row that grows to the text's height, with the text clipped
     const about = el("div", "milton-demo-about");
@@ -428,28 +427,17 @@
     };
     aboutText.append(
       paragraph(
-        "WeatherNext 2 (Google DeepMind) forecasts the weather of the whole globe in steps of 6 hours; " +
-          "the demo shows WeatherNext Cyclones, its version for tropical cyclones. It is four models, " +
-          "trained independently, and every run of a model draws its own random noise. " +
-          "The runs of one model scatter as the model has learned the atmosphere might: that is ",
+        "WeatherNext Cyclones (Google DeepMind) is four models, trained independently; every run draws its own " +
+          "random noise. The runs of one model scatter (",
         word("aleatoric"),
-        " uncertainty. Where the models disagree, they lack knowledge: that is ",
+        "); where the models disagree, they lack knowledge (",
         word("epistemic"),
-        " uncertainty (Alet et al., 2025).",
+        "). probly splits the runs' variance into the two by the law of total variance.",
       ),
       paragraph(
-        "probly takes the runs as a second-order sample and splits their variance by the law of total " +
-          "variance: the mean variance within a model (",
-        word("aleatoric"),
-        ") plus the variance of the models' means (",
-        word("epistemic"),
-        `). The demo shows ${model().runs_per_model} runs of each of the ${counted()}, at 0.25°, from 7 October 2024, before ` +
-          "Milton came ashore; the note under the demo says more about them.",
-      ),
-      paragraph(
-        "The wind is the model's 10 m wind on its grid every 6 hours, far below the storm's observed " +
-          "sustained wind near the center: the share of runs with 34-kt wind is not the National Hurricane " +
-          "Center's wind speed probability.",
+        "Better models shows what would stay if the models agreed: the aleatoric part. Agreeing is not being " +
+          "right, though: a bias they share stays. The wind is the model's 10 m grid wind, far below the " +
+          "storm's observed peak wind.",
       ),
     );
     info.addEventListener("click", () => {
@@ -458,7 +446,7 @@
     });
 
     const body = el("div", "milton-demo-body");
-    const stage = el("div", "milton-demo-stage");
+    const stage = el("div", "milton-demo-stage"); // the map and its legend
     const map = el("div", "milton-demo-map");
     const canvas = el("canvas");
     canvas.tabIndex = 0;
@@ -498,21 +486,23 @@
       const box = el("input");
       box.type = "checkbox";
       box.id = `${id}-${key}`;
-      label.append(box, el("span"), document.createTextNode(text));
+      const [long, short] = [text].flat();
+      label.append(box, el("span"), el("span", "milton-demo-long", long), el("span", "milton-demo-short", short ?? long));
       return { label, box };
     };
-    const { label: windToggle, box: windBox } = switchFor("wind", "Show wind");
-    const { label: truthToggle, box: truthBox } = switchFor("truth", "Show Milton's track");
+    const { label: windToggle, box: windBox } = switchFor("wind", ["Show wind", "Wind"]);
+    const { label: truthToggle, box: truthBox } = switchFor("truth", ["Show Milton's track", "Milton's track"]);
     const toggles = el("div", "milton-demo-toggles");
     toggles.append(windToggle, truthToggle);
-    now.append(clock, toggles);
+    bar.insertBefore(toggles, switches); // after the views; on a narrow screen, a row of its own
+    switches.append(info);
+    now.append(clock);
     time.append(play, track, now);
     const legend = el("div", "milton-demo-legend"); // the map's
-    stage.append(map, legend, time);
+    stage.append(map, legend);
 
     const panel = el("div", "milton-demo-panel");
-    const title = el("p", "milton-demo-title"); // not a heading: the page's headings stay in order
-    const lead = el("p", "milton-demo-lead");
+    let title = ""; // the view's name for the map's label
     const shore = el("div", "milton-demo-shore");
     const shoreChart = svg("svg", { class: "milton-demo-shore-chart", role: "img" });
     const shoreNote = el("p", "milton-demo-shore-note");
@@ -538,10 +528,11 @@
     const chartKey = el("div", "milton-demo-legend milton-demo-chart-key"); // the chart's, where it needs one
     spot.append(spotHead, chart, stats, chartKey);
     const note = el("p", "milton-demo-note");
-    stage.append(shore); // under the map, whose landfalls it lines up
-    panel.append(title, lead, chips, spot);
-    body.append(stage, panel);
-    root.append(bar, about, body, note);
+    panel.append(chips, spot);
+    // side by side where there is room, the time and the landfalls under both; on a narrow screen one
+    // column, with the time last, where it sticks to the bottom of the screen (demo.css)
+    body.append(stage, panel, shore, note, time);
+    root.append(bar, about, body);
 
     // -- the map ---------------------------------------------------------------------------------------
     const extent = data.extent;
@@ -1274,7 +1265,7 @@
 
     // -- the chart of a spot over time ------------------------------------------------------------------
     let chartWidth = 0;
-    const chartHeight = 152;
+    let chartHeight = 152; // the chart's height in demo.css, taller next to the map
     const pad = { left: 30, right: 10, top: 8, bottom: 20 };
     let cursor = null;
     let chartX = () => 0;
@@ -1289,6 +1280,7 @@
     }
     const buildChart = () => {
       chartWidth = chart.clientWidth || 320;
+      chartHeight = chart.clientHeight || 152;
       chart.setAttribute("viewBox", `0 0 ${chartWidth} ${chartHeight}`);
       chart.replaceChildren();
       const s = series();
@@ -1477,85 +1469,14 @@
 
     // -- the texts --------------------------------------------------------------------------------------
     let current = null; // the series of the spot shown
-    const strong = (text, className = "") => el("strong", className, text);
-    const sentence = (...parts) => {
-      lead.replaceChildren(...parts.map((part) => (typeof part === "string" ? document.createTextNode(part) : part)));
+    const TITLES = {
+      one: "One run, one answer",
+      ensemble: "All runs, many answers",
+      split: "Where the uncertainty comes from",
+      agree: "Reduce one, plan for the other",
     };
-    const landfalls = () =>
-      model()
-        .tracks.map((run) => run.landfall)
-        .filter(Boolean)
-        .sort((a, b) => a.lat - b.lat);
     const texts = () => {
-      const m = model();
-      const runs = m.tracks.length;
-      if (state.view === "one") {
-        title.textContent = "One run, one answer";
-        const run = m.tracks[0];
-        if (run.landfall) {
-          sentence(
-            `One run of ${m.name} brings Milton ashore near `,
-            strong(coastName(run.landfall.lat, run.landfall.lon)),
-            ` on ${when(run.landfall.hours, true)}. On its own, it gives no hint of how sure it is.`,
-          );
-        } else {
-          sentence(`One run of ${m.name} keeps Milton offshore. On its own, it gives no hint of how sure it is.`);
-        }
-      } else if (state.view === "ensemble") {
-        title.textContent = `${runs} runs, many answers`;
-        const ashore = landfalls();
-        const models = m.models > 1 ? `${counted(m)} with ${m.runs_per_model} runs each` : `one model`;
-        const outline = state.wind ? "The outline is where at least one run has tropical-storm-force wind." : "";
-        if (ashore.length === 1) {
-          sentence(
-            `${runs} runs from ${models}. One of them brings Milton ashore, near `,
-            strong(coastName(ashore[0].lat, ashore[0].lon)),
-            `, ${Math.round(ashore[0].hours)} hours ahead. ${outline}`.trim(),
-          );
-        } else if (ashore.length) {
-          const times = ashore.map((l) => Math.round(l.hours));
-          sentence(
-            `${runs} runs from ${models}. ${ashore.length} of them bring Milton ashore, from `,
-            strong(coastName(ashore[0].lat, ashore[0].lon)),
-            " to ",
-            strong(coastName(ashore[ashore.length - 1].lat, ashore[ashore.length - 1].lon)),
-            `, ${Math.min(...times)} to ${Math.max(...times)} hours ahead. ${outline}`.trim(),
-          );
-        } else {
-          sentence(`${runs} runs from ${models}. None of them brings Milton ashore. ${outline}`.trim());
-        }
-      } else {
-        if (state.view === "agree") {
-          title.textContent = "Reduce one, plan for the other";
-          sentence(
-            `What if better models and more data made the ${counted()} agree? Here, every model's runs move onto the models' common average: the `,
-            strong("epistemic", "milton-demo-epistemic"),
-            " part is gone. What remains is ",
-            strong("aleatoric", "milton-demo-aleatoric"),
-            ": each model's runs still scatter, and a forecast has to plan for that range. Agreeing is not ",
-            el("em", "", "being right"),
-            ", though: a bias the models share stays.",
-          );
-          return;
-        }
-        title.textContent = "Where the uncertainty comes from";
-        sentence(
-          "The runs of one model scatter as the model has learned the atmosphere might: that part of the uncertainty is ",
-          strong("aleatoric", "milton-demo-aleatoric"),
-          ", and more training data would ",
-          el("em", "", "not"),
-          ` remove it. Where the ${counted()} disagree, they lack knowledge: that part is `,
-          strong("epistemic", "milton-demo-epistemic"),
-          ". Together, they make up the total uncertainty.",
-          ...(model().models > 1
-            ? [
-                ` With ${model().runs_per_model} runs per model, the models' averages differ by chance too: about ${percent(chanceShare())} of the variance shows as `,
-                strong("epistemic", "milton-demo-epistemic"),
-                " even if the models were the same, so read shares near it as models that agree.",
-              ]
-            : []),
-        );
-      }
+      title = TITLES[state.view];
     };
     const stat = (term, value, className = "") => {
       const item = el("div");
@@ -1619,41 +1540,41 @@
       if (state.view === "one") {
         if (state.wind) {
           items.push(
-            item(swatch("ramp", `linear-gradient(90deg, ${ink(0.06)}, ${ink(0.6)})`), "this run's wind, from tropical-storm force (34 kt) to 50 kt and more"),
-            item(line(ink(0.42)), "where it has tropical-storm-force wind"),
+            item(swatch("ramp", `linear-gradient(90deg, ${ink(0.06)}, ${ink(0.6)})`), "wind, 34 to 50+ kt"),
+            item(line(ink(0.42)), "34-kt wind"),
           );
         }
-        items.push(item(line(ink(0.95)), "its track, ahead dashed"));
+        items.push(item(line(ink(0.95)), "track, ahead dashed"));
       } else if (state.view === "ensemble") {
         if (state.wind) {
           items.push(
-            item(swatch("ramp", `linear-gradient(90deg, ${ink(0.03)}, ${ink(0.6)})`), "share of runs with tropical-storm-force wind (34 kt)"),
-            item(line(ink(0.42)), "where any run has it"),
+            item(swatch("ramp", `linear-gradient(90deg, ${ink(0.03)}, ${ink(0.6)})`), "share of runs with 34-kt wind"),
+            item(line(ink(0.42)), "any run"),
           );
         }
-        items.push(item(line(ink(0.32), true), "every run's track; a dot where it came ashore"));
+        items.push(item(line(ink(0.32), true), "tracks; dot: landfall"));
       } else if (state.view === "agree") {
         // what remains when the models agree: the aleatoric part, in its blue
         items.push(
           item(swatch("ramp", `linear-gradient(90deg, ${rgba(colors.blue, 0.1)}, ${rgba(colors.blue, 0.85)})`), [
-            "what remains: ",
+            "remaining ",
             word("aleatoric"),
-            " uncertainty, stronger where larger",
+            " uncertainty",
           ]),
-          item(line(rgba(colors.red, 0.55), true, true), `the ${counted()}' average tracks, made to agree`),
-          item(swatch("bean"), "where their averages are now: together, once they agree"),
+          item(line(rgba(colors.red, 0.55), true, true), "model averages, made to agree"),
+          item(swatch("bean"), "their averages, together"),
         );
       } else {
         // the map's shade: how large the uncertainty is, and its color, which kind it mostly is
         const ramp = `linear-gradient(90deg, ${rgba(colors.blue, 0.85)}, ${rgba(split(0.5), 0.85)}, ${rgba(colors.red, 0.85)})`;
         items.push(
-          item(swatch("ramp", ramp), ["source of uncertainty (stronger where larger, from ", word("aleatoric"), " to ", word("epistemic"), ")"]),
-          item(line(rgba(colors.red, 0.55), true, true), "each model's average track"),
-          item(swatch("bean"), ["where the models' averages are now: as wide as they disagree (", word("epistemic"), ")"]),
+          item(swatch("ramp", ramp), ["uncertainty, ", word("aleatoric"), " to ", word("epistemic")]),
+          item(line(rgba(colors.red, 0.55), true, true), "model averages"),
+          item(swatch("bean"), ["their spread (", word("epistemic"), ")"]),
         );
-        if (state.wind) items.push(item(line(ink(0.42)), "where any run has tropical-storm-force wind (34 kt)"));
+        if (state.wind) items.push(item(line(ink(0.42)), "34-kt wind, any run"));
       }
-      if (state.truth) items.push(item(swatch("dashed"), "Milton's observed track"));
+      if (state.truth) items.push(item(swatch("dashed"), "Milton's track"));
       legend.replaceChildren(...items);
       // the chart's areas and lines in Decomposition and Better models; elsewhere, its numbers say what
       // its lines are
@@ -1662,13 +1583,12 @@
         ...(state.view === "agree"
           ? [
               item(swatch("", rgba(colors.blue, 0.85)), [word("aleatoric"), ": remains"]),
-              item(line(rgba(colors.red, 1), false, true), [word("epistemic"), ": gone once the models agree"]),
-              item(line(ink(0.9)), "total: what remains"),
+              item(line(rgba(colors.red, 1), false, true), [word("epistemic"), ": gone"]),
             ]
           : [
-              item(swatch("", rgba(colors.blue, 0.85)), [word("aleatoric"), ": the runs of one model scatter"]),
-              item(swatch("", rgba(colors.red, 0.85)), [word("epistemic"), `: the ${groups()} disagree`]),
-              item(line(ink(0.9)), ["total: sum of ", word("aleatoric"), " and ", word("epistemic")]),
+              item(swatch("", rgba(colors.blue, 0.85)), word("aleatoric")),
+              item(swatch("", rgba(colors.red, 0.85)), word("epistemic")),
+              item(line(ink(0.9)), "total"),
             ]),
       );
     };
@@ -1676,7 +1596,7 @@
       const m = model();
       const count = m.models > 1 ? `${m.models} ${groups(m)} × ${m.runs_per_model} runs` : `${m.runs_per_model} runs`;
       note.textContent =
-        `${m.name} (${m.detail}), ${count}, from ${when(0)}. ${m.about ?? ""} ` +
+        `${m.name} (${m.detail}), ${m.about ?? `${count}.`} From ${when(0)}. ` +
         `Observed track: ${data.observed.source}. Coastlines: Natural Earth.`;
     };
 
@@ -1704,7 +1624,7 @@
         footnote();
         canvas.setAttribute(
           "aria-label",
-          `${title.textContent}. Map of the Gulf of Mexico and Florida. The arrow keys pick a spot to show over time, Escape goes back to the place.`,
+          `${title}. Map of the Gulf of Mexico and Florida. The arrow keys pick a spot to show over time, Escape goes back to the place.`,
         );
       } else {
         placeCursor();
@@ -1806,7 +1726,7 @@
     for (const group of thumbs.keys()) reflow.observe(group);
     new ResizeObserver(() => {
       resize();
-      if (Math.abs((chart.clientWidth || 0) - chartWidth) > 1) update();
+      if (Math.abs((chart.clientWidth || 0) - chartWidth) > 1 || Math.abs((chart.clientHeight || 0) - chartHeight) > 1) update();
     }).observe(root);
     // moved to a screen of another pixel ratio, without a resize: the map is drawn again, sharp
     const watchRatio = () => {
