@@ -3,7 +3,7 @@ This changelog is updated with every release of `probly`.
 
 ## Development
 
-- Changed the license from MIT to Apache 2.0. The MIT notice for code contributed up to v0.9.1, and the notices for the adapted ResNet (kuangliu/pytorch-cifar, MIT) and `_binary_clf_curve` (scikit-learn, BSD-3-Clause), are kept in the new `NOTICE` file.
+- Changed the license from MIT to Apache 2.0. The MIT notice for code contributed up to v0.9.1 and the notice for the adapted ResNet (kuangliu/pytorch-cifar, MIT) are kept in the new `NOTICE` file. The binary classification curve helper behind the ROC and PR curves was reimplemented, so it no longer derives from scikit-learn.
 - Raised the minimum Python version to 3.13 for ndlike 0.5. Representation types now distinguish wrapper owners, arithmetic results, and shape results; DEUP, DUQ, and Mahalanobis array generics are bounded by `WeakArrayLike`. Torch Gaussian addition/subtraction and sign operations use ndlike dispatch with independent-Gaussian variance semantics, and Torch Gaussian/Dirichlet comparisons return batch masks. Torch sample augmented assignment now updates the existing storage through ndlike's `out=` dispatch. Gaussian arithmetic currently requires `alpha=1` and does not support `out=`.
 
 - Updated compatibility with `ndlike>=0.5.0`, ty 0.0.101, and Ruff 0.17.5. DEUP batch operations now keep error scores aligned, token generation validates batch shapes explicitly, and representer initialization preserves subclass assignment hooks.
