@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import pytest
 from selector.combine import fit_stack, stack_parameters, stack_uncertainty as sklearn_stack_uncertainty
-from selector.profile import STACK, confidence, load_profile, save_profile, stack_uncertainty, validate_profile
-from selector.select import build_stack_profile, consider_stack, select_method
+from selector.profile import (
+    BUDGET_TIERS,
+    STACK,
+    TierChoice,
+    confidence,
+    load_profile,
+    save_profile,
+    stack_uncertainty,
+    tier_choice,
+    validate_profile,
+)
+from selector.select import build_stack_profile, consider_stack, fill_tiers, select_method
 from selector.split import Split, subset
 from selector.table import ScoreTable
 
@@ -106,3 +117,61 @@ def test_stack_profile_without_knots_is_invalid() -> None:
     profile = build_stack_profile(report, selection, table, SPLIT, reason, model_id="org/m", n_boot=200)
     profile.method.parameters = {k: v for k, v in profile.method.parameters.items() if k != "knots"}
     assert validate_profile(profile) == ["stack parameters miss ['knots']"]
+
+
+def test_tiers_cover_every_access_level_and_budget() -> None:
+    table = make_table()
+    tiers = fill_tiers(table, SPLIT, n_boot=200)
+    assert set(tiers) == {"text_only", "logprobs", "white_box"}
+    assert all(set(by_budget) == set(BUDGET_TIERS) for by_budget in tiers.values())
+    # Budget 1 with logprobs: only msp (cost 1) fits; text_only: lexical_similarity costs 11.
+    assert tiers["logprobs"]["1"] is not None
+    assert tiers["logprobs"]["1"].method == "msp"
+    assert tiers["text_only"]["1"] is None
+    for by_budget in tiers.values():
+        for key, choice in by_budget.items():
+            assert choice is None or choice.cost <= BUDGET_TIERS[key]
+
+
+def test_tier_choice_takes_the_largest_tier_within_the_budget(tmp_path: Path) -> None:
+    table = make_table()
+    calibration, held_out = subset(table, SPLIT.calibration), subset(table, SPLIT.held_out)
+    selection = select_method(calibration, n_boot=200)
+    report, reason = consider_stack(selection, calibration, held_out, n_boot=200)
+    assert report is not None
+    profile = build_stack_profile(report, selection, table, SPLIT, reason, model_id="org/m", n_boot=200)
+    profile = replace(profile, tiers=fill_tiers(table, SPLIT, n_boot=200))
+    loaded = load_profile(save_profile(profile, tmp_path / "m.json"))
+    assert loaded.schema_version == 2
+    assert tier_choice(loaded, "logprobs", budget=5) == loaded.tiers["logprobs"]["2"]
+    assert tier_choice(loaded, "logprobs") == loaded.tiers["logprobs"]["inf"]
+    assert tier_choice(loaded, "text_only", budget=1) is None
+
+
+def test_version_1_profiles_still_load(tmp_path: Path) -> None:
+    table = make_table()
+    calibration, held_out = subset(table, SPLIT.calibration), subset(table, SPLIT.held_out)
+    selection = select_method(calibration, n_boot=200)
+    report, reason = consider_stack(selection, calibration, held_out, n_boot=200)
+    assert report is not None
+    data = asdict(build_stack_profile(report, selection, table, SPLIT, reason, model_id="org/m", n_boot=200))
+    for key in ("tiers", "cost_mode", "min_auroc_low"):
+        del data[key]
+    data["schema_version"] = 1
+    path = tmp_path / "v1.json"
+    path.write_text(json.dumps(data))
+    loaded = load_profile(path)
+    assert loaded.schema_version == 1
+    assert loaded.tiers == {}
+    assert tier_choice(loaded, "logprobs") is None
+
+
+def test_tier_above_its_budget_is_invalid() -> None:
+    table = make_table()
+    calibration, held_out = subset(table, SPLIT.calibration), subset(table, SPLIT.held_out)
+    selection = select_method(calibration, n_boot=200)
+    report, reason = consider_stack(selection, calibration, held_out, n_boot=200)
+    assert report is not None
+    profile = build_stack_profile(report, selection, table, SPLIT, reason, model_id="org/m", n_boot=200)
+    profile.tiers = {"logprobs": {"1": TierChoice(method="lexical_similarity", cost=11, auroc=0.6)}}
+    assert validate_profile(profile) == ["tiers[logprobs][1]: lexical_similarity costs 11, above the tier"]

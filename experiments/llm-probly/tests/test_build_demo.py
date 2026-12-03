@@ -56,7 +56,7 @@ def test_held_out_metrics_win_over_calibration_metrics(tmp_path):
 
 def test_wrong_schema_version_raises(tmp_path):
     data = _profile_data()
-    data["schema_version"] = 2
+    data["schema_version"] = 99
     with pytest.raises(ValueError, match="schema_version"):
         build_demo.load_profiles(_write(tmp_path, data))
 

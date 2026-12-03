@@ -30,7 +30,7 @@ from sklearn.model_selection import StratifiedKFold
 
 from probly.calibrator import calibrate
 from probly.transformation.calibration import isotonic_regression, platt_scaling, sklearn_identity_logit_estimator
-from selector.profile import Calibration, confidence
+from selector.profile import Calibration
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -125,6 +125,36 @@ def choose_calibration_method(
     return min(mean, key=lambda method: mean[method]), mean
 
 
+def calibrate_scores(
+    u_calibration: ArrayLike,
+    correct_calibration: ArrayLike,
+    u_held_out: ArrayLike,
+    correct_held_out: ArrayLike,
+    probability: bool = False,
+) -> tuple[Calibration, dict[str, float]]:
+    """Choose, fit and evaluate a calibration map for one method's scores.
+
+    Args:
+        u_calibration: Raw uncertainties on the calibration part.
+        correct_calibration: Labels of the calibration part.
+        u_held_out: Raw uncertainties on the held-out part.
+        correct_held_out: Labels of the held-out part.
+        probability: True if ``1 - u`` is already a probability (then ECE before is reported).
+
+    Returns:
+        The fitted calibration with ECE before/after on the held-out part, and the
+        cross-validated Brier score of each calibration method.
+    """
+    method, brier = choose_calibration_method(u_calibration, correct_calibration)
+    calibration = fit_calibration(u_calibration, correct_calibration, method)
+    u_out = np.asarray(u_held_out, dtype=float)
+    y_out = np.asarray(correct_held_out, dtype=bool)
+    # ECE before only makes sense if the raw score already is a probability (p(True), verbalized).
+    calibration.ece_before = round(ece(u_out, y_out), 4) if probability else None
+    calibration.ece_after = round(ece(1.0 - apply(calibration, u_out), y_out), 4)
+    return calibration, brier
+
+
 def calibrate_profile(
     profile: Profile,
     u_calibration: ArrayLike,
@@ -144,13 +174,7 @@ def calibrate_profile(
     Returns:
         The calibrated profile and the cross-validated Brier score of each calibration method.
     """
-    method, brier = choose_calibration_method(u_calibration, correct_calibration)
-    calibration = fit_calibration(u_calibration, correct_calibration, method)
-
-    u_out = np.asarray(u_held_out, dtype=float)
-    y_out = np.asarray(correct_held_out, dtype=bool)
-    # ECE before only makes sense if the raw score already is a probability (p(True), verbalized).
-    calibration.ece_before = round(ece(u_out, y_out), 4) if profile.method.probability else None
-    calibrated = replace(profile, calibration=calibration)
-    calibration.ece_after = round(ece(1.0 - confidence(calibrated, u_out), y_out), 4)
-    return calibrated, brier
+    calibration, brier = calibrate_scores(
+        u_calibration, correct_calibration, u_held_out, correct_held_out, probability=profile.method.probability
+    )
+    return replace(profile, calibration=calibration), brier

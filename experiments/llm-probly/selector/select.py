@@ -34,8 +34,17 @@ from common.registry import ACCESS_LEVELS, REGISTRY, combined_cost
 import numpy as np
 import pandas as pd
 
-from selector.calibrate import calibrate_profile
-from selector.profile import STACK, MethodChoice, Metrics, Profile, save_profile, stack_uncertainty
+from selector.calibrate import calibrate_profile, calibrate_scores
+from selector.profile import (
+    BUDGET_TIERS,
+    STACK,
+    MethodChoice,
+    Metrics,
+    Profile,
+    TierChoice,
+    save_profile,
+    stack_uncertainty,
+)
 from selector.rank import DEFAULT_ALPHA, DEFAULT_N_BOOT, bootstrap_indices, rank_methods
 from selector.split import DEFAULT_CALIBRATION_SIZE, DEFAULT_SEED, Split, make_split, subset
 from selector.table import load_score_table
@@ -456,6 +465,68 @@ def build_stack_profile(
     )
 
 
+def fill_tiers(
+    table: ScoreTable,
+    split: Split,
+    cost_mode: str = "aware",
+    min_auroc_low: float = DEFAULT_MIN_AUROC_LOW,
+    n_boot: int = DEFAULT_N_BOOT,
+) -> dict[str, dict[str, TierChoice | None]]:
+    """Run the selection for every access level and budget tier (profile schema 2).
+
+    Each choice is made on the calibration part, with the same rule as the main choice,
+    and gets its own calibration map, so the API can serve a lower budget or a weaker
+    access level from the profile alone. ``None`` marks a tier where no method fits.
+
+    Args:
+        table: The full table of the model (both parts).
+        split: The split to choose and calibrate on.
+        cost_mode: Cost mode; ``budget`` is used as ``aware`` in the unlimited tier.
+        min_auroc_low: Quality guard.
+        n_boot: Bootstrap resamples per selection.
+
+    Returns:
+        ``{access: {tier key: TierChoice or None}}`` for every access level and tier.
+    """
+    calibration, held_out = subset(table, split.calibration), subset(table, split.held_out)
+    tiers: dict[str, dict[str, TierChoice | None]] = {}
+    for access in ACCESS_LEVELS:
+        tiers[access] = {}
+        for key, budget in BUDGET_TIERS.items():
+            unlimited = budget == float("inf")
+            mode = "aware" if cost_mode == "budget" and unlimited else cost_mode
+            try:
+                selection = select_method(
+                    calibration,
+                    access=access,
+                    max_cost=None if unlimited else budget,
+                    n_boot=n_boot,
+                    seed=split.seed,
+                    cost_mode=mode,
+                    min_auroc_low=min_auroc_low,
+                )
+            except ValueError:
+                tiers[access][key] = None
+                continue
+            method = selection.chosen
+            probability = bool(table.info.loc[method, "probability"])
+            fitted, _ = calibrate_scores(
+                calibration.scores[method],
+                calibration.correct,
+                held_out.scores[method],
+                held_out.correct,
+                probability=probability,
+            )
+            tiers[access][key] = TierChoice(
+                method=method,
+                cost=float(DEFAULT_REGISTRY[method]["cost"]),
+                auroc=round(float(selection.ranking.loc[method, "auroc"]), 4),
+                probability=probability,
+                calibration=fitted,
+            )
+    return tiers
+
+
 def print_selection(selection: Selection, registry: dict[str, dict]) -> None:
     """Print the choice, the comparison with the best, and the exclusions."""
     print(f"\n{selection.model}: chosen {selection.chosen}")
@@ -523,6 +594,7 @@ def main() -> None:
             print(f"  {stack_reason}")
             if stack is not None and args.save:
                 profile = build_stack_profile(stack, selection, table, split, stack_reason, dataset=args.dataset)
+                profile = add_tiers(profile, table, split, args)
                 print(f"  saved {save_profile(profile)}")
                 continue
         if args.save:
@@ -541,7 +613,17 @@ def main() -> None:
                 f"  calibration: {cal.type} (CV Brier platt {brier['platt']:.4f}, isotonic {brier['isotonic']:.4f}); "
                 f"held-out ECE before {before}, after {cal.ece_after:.3f}"
             )
+            profile = add_tiers(profile, table, split, args)
             print(f"  saved {save_profile(profile)}")
+
+
+def add_tiers(profile: Profile, table: ScoreTable, split: Split, args: argparse.Namespace) -> Profile:
+    """Fill the budget tiers and the selector settings of a profile, and print the tiers."""
+    tiers = fill_tiers(table, split, args.cost_mode, args.min_auroc_low, args.n_boot)
+    for access, by_budget in tiers.items():
+        row = ", ".join(f"{key}: {choice.method if choice else '-'}" for key, choice in by_budget.items())
+        print(f"  tiers {access:<10} {row}")
+    return replace(profile, tiers=tiers, cost_mode=args.cost_mode, min_auroc_low=args.min_auroc_low)
 
 
 if __name__ == "__main__":
