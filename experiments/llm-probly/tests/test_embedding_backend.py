@@ -20,6 +20,7 @@ from common.nli_matrix import (
     set_nli_cache_file,
     set_nli_settings,
 )
+from common.semantic_checks import EMBEDDING_PROBES, SENTENCE
 from common.semantic_scores import semantic_scores
 from methods import _graph_common, _se_common, eig_val_laplacian
 import pytest
@@ -30,7 +31,15 @@ from probly.representer.embedder.huggingface import HFTextEmbedder
 from probly.representer.semantic_clustering.huggingface import HFEmbeddingSemanticClusterer
 
 ROOT = Path(__file__).resolve().parents[1]
-VECTORS = {"Paris": [1.0, 0.0], "It is Paris.": [0.95, 0.312], "Lyon": [0.0, 1.0]}
+VECTORS = {
+    "Paris": [1.0, 0.0],
+    "It is Paris.": [0.95, 0.312],
+    "Lyon": [0.0, 1.0],
+    # the probe sentences of common/semantic_checks.py, so that the fake model passes check_embedder
+    SENTENCE: [1.0, 0.0],
+    EMBEDDING_PROBES["paraphrase"][1]: [0.95, 0.312],
+    EMBEDDING_PROBES["unrelated"][1]: [0.0, 1.0],
+}
 ROW = {
     "id": 7,
     "question": "Capital of France?",

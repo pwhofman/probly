@@ -40,6 +40,7 @@ from common.nli_matrix import (
     save_nli_cache,
     se_and_dse,
 )
+from common.semantic_checks import check_matrix, check_semantic_model
 
 from probly.representer.semantic_clustering.huggingface import HFEmbeddingSemanticClusterer, HFGreedySemanticClusterer
 
@@ -61,16 +62,24 @@ nli_pairs_scored = 0
 
 
 def get_clusterer() -> HFGreedySemanticClusterer:
-    """Load the clusterer of the current settings once per process (NLI model or embeddings)."""
+    """Load the clusterer of the current settings once per process (NLI model or embeddings).
+
+    A newly loaded model goes through ``common.semantic_checks.check_semantic_model`` (label mapping
+    and probe pairs for NLI, unit-length embeddings for the embedding backend) before it is used.
+
+    Raises:
+        SemanticModelError: If the model fails a check (``common/semantic_checks.py``).
+    """
     settings = nli_settings()
     name = settings.hf_name
     if name not in _clusterers:
         if settings.backend == "embedding":
-            _clusterers[name] = HFEmbeddingSemanticClusterer.from_model_name(name, threshold=settings.threshold)
+            loaded = HFEmbeddingSemanticClusterer.from_model_name(name, threshold=settings.threshold)
         else:
-            clusterer = HFGreedySemanticClusterer.from_model_name(name)
-            clusterer.model.to(pick_device())
-            _clusterers[name] = clusterer
+            loaded = HFGreedySemanticClusterer.from_model_name(name)
+            loaded.model.to(pick_device())
+        check_semantic_model(loaded, name)  # raises SemanticModelError; a rejected model is not kept
+        _clusterers[name] = loaded
     clusterer = _clusterers[name]
     if isinstance(clusterer, HFEmbeddingSemanticClusterer):  # one loaded model serves every threshold
         clusterer.threshold = settings.threshold
@@ -115,6 +124,7 @@ def prepare_matrices(rows: list[dict]) -> None:
         )
         seconds = (time.time() - t0) / len(chunk)
         for (key, row), matrix in zip(chunk, matrices, strict=True):
+            check_matrix(matrix)  # shape and probabilities, before the matrix is kept or cached
             _matrices[key] = matrix
             _nli_seconds[key] = seconds
             nli_pairs_scored += nli_pair_count(row)

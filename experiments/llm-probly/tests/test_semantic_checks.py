@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from common.nli_matrix import nli_settings, set_nli_settings
 from common.semantic_checks import (
     EMBEDDING_PROBES,
     SENTENCE,
@@ -18,6 +19,7 @@ from common.semantic_checks import (
     check_nli_probes,
     check_semantic_model,
 )
+from methods import _se_common
 import pytest
 import torch
 
@@ -41,7 +43,7 @@ class FakeNliClusterer:
     """Stand-in for ``HFGreedySemanticClusterer``: ``model.config.id2label`` and ``pairwise_nli``."""
 
     def __init__(self, id2label: dict[int, str] | None = None, *, permute: bool = False) -> None:
-        self.model = SimpleNamespace(config=SimpleNamespace(id2label=id2label or NAMED))
+        self.model = SimpleNamespace(config=SimpleNamespace(id2label=id2label or NAMED), to=lambda _device: None)
         self.permute = permute
 
     def pairwise_nli(self, texts: list[str], *, deduplicate: bool = True) -> torch.Tensor:
@@ -129,3 +131,31 @@ def test_matrix_check_rejects_a_wrong_shape():
 def test_embedding_matrices_pass_the_matrix_check():
     clusterer = embedding_clusterer(GOOD_VECTORS)
     check_matrix(clusterer.pairwise_nli([SENTENCE, SENTENCE, *(b for _, b in EMBEDDING_PROBES.values())]))
+
+
+@pytest.fixture
+def loader(monkeypatch):
+    """Let get_clusterer load the fake NLI clusterer given to the returned function; settings restored afterwards."""
+    monkeypatch.setattr(_se_common, "_clusterers", {})
+    old = nli_settings()
+    set_nli_settings("fake/nli-model", backend="nli")
+
+    def use(clusterer: FakeNliClusterer) -> None:
+        monkeypatch.setattr(
+            _se_common.HFGreedySemanticClusterer, "from_model_name", classmethod(lambda _cls, _name: clusterer)
+        )
+
+    yield use
+    set_nli_settings(old.model, use_question=old.use_question, backend=old.backend, threshold=old.threshold)
+
+
+def test_the_pipeline_checks_a_model_when_it_loads(loader):
+    loader(FakeNliClusterer())
+    assert isinstance(_se_common.get_clusterer(), FakeNliClusterer)
+
+
+def test_the_pipeline_rejects_a_model_with_permuted_labels_and_does_not_keep_it(loader):
+    loader(FakeNliClusterer(permute=True))
+    with pytest.raises(SemanticModelError, match="fake/nli-model failed identical"):
+        _se_common.get_clusterer()
+    assert "fake/nli-model" not in _se_common._clusterers  # noqa: SLF001
