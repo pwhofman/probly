@@ -623,3 +623,114 @@ def test_quantify_distance_based_uses_the_ball() -> None:
         np.asarray(decomposition.total) - np.asarray(decomposition.aleatoric),
         atol=1e-6,
     )
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper"),
+    [
+        ([0.1, 0.2, 0.1], [0.4, 0.6, 0.5]),
+        ([[0.1, 0.2, 0.1], [0.0, 0.3, 0.2]], [[0.4, 0.6, 0.5], [0.5, 0.6, 0.5]]),
+    ],
+    ids=["unbatched", "batched"],
+)
+def test_intervals_entropies_jittable(lower: list, upper: list) -> None:
+    """Probability-interval upper and lower entropies trace and match eager results under ``jax.jit``."""
+    cs = _intervals_credal_set(lower, upper)
+    # The JAX override uses lax.fori_loop rather than unrolling 64 bisection iterations into the jaxpr.
+    assert len(jax.make_jaxpr(upper_entropy)(cs).jaxpr.eqns) < 30
+
+    for fn in (
+        upper_entropy,
+        lambda c: upper_entropy(c, base=2.0, return_distribution=True),
+        lambda c: lower_entropy(c, approximate=False, return_distribution=True),
+        lambda c: lower_entropy(c, approximate=True, return_distribution=True),
+    ):
+        eager = fn(cs)
+        compiled = jax.jit(fn)(cs)
+        if isinstance(eager, tuple):
+            for e, j in zip(eager, compiled, strict=True):
+                np.testing.assert_allclose(np.asarray(j), np.asarray(e), atol=1e-6)
+        else:
+            np.testing.assert_allclose(np.asarray(compiled), np.asarray(eager), atol=1e-6)
+
+
+def test_distance_based_entropies_jittable() -> None:
+    """Distance-based upper and lower entropies trace and match eager results under ``jax.jit`` and ``jax.vmap``."""
+    cs = JaxDistanceBasedCredalSet(
+        nominal=JaxProbabilityCategoricalDistribution(jnp.array([[0.5, 0.3, 0.2], [0.25, 0.25, 0.5]])),
+        radius=jnp.array([0.15, 0.1]),
+    )
+    for fn in (
+        lambda c: upper_entropy(c, return_distribution=True),
+        lambda c: lower_entropy(c, return_distribution=True),
+    ):
+        eager_h, eager_p = fn(cs)
+        jit_h, jit_p = jax.jit(fn)(cs)
+        np.testing.assert_allclose(np.asarray(jit_h), np.asarray(eager_h), atol=1e-6)
+        np.testing.assert_allclose(np.asarray(jit_p), np.asarray(eager_p), atol=1e-6)
+
+    np.testing.assert_allclose(
+        np.asarray(jax.jit(jax.vmap(upper_entropy))(cs)), np.asarray(upper_entropy(cs)), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        np.asarray(jax.jit(jax.vmap(lower_entropy))(cs)), np.asarray(lower_entropy(cs)), atol=1e-6
+    )
+
+
+def test_convex_lower_entropy_and_generalized_hartley_jittable() -> None:
+    """Convex lower entropy and generalized Hartley measure trace and match eager results under ``jax.jit``."""
+    cs = _convex_credal_set([[[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.3, 0.3, 0.4]]])
+    eager_h, eager_p = lower_entropy(cs, return_distribution=True)
+    jit_h, jit_p = jax.jit(lambda c: lower_entropy(c, return_distribution=True))(cs)
+    np.testing.assert_allclose(np.asarray(jit_h), np.asarray(eager_h), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(jit_p), np.asarray(eager_p), atol=1e-6)
+
+    for base in (None, 2.0):
+        np.testing.assert_allclose(
+            np.asarray(jax.jit(lambda c, b=base: generalized_hartley(c, base=b))(cs)),
+            np.asarray(generalized_hartley(cs, base=base)),
+            atol=1e-6,
+        )
+
+
+def test_dirichlet_level_set_entropies_jittable() -> None:
+    """Dirichlet level-set upper and lower entropies trace and match eager results under ``jax.jit``."""
+    cs = _dirichlet_credal_set()
+    for fn in (
+        lambda c: upper_entropy(c, return_distribution=True),
+        lambda c: lower_entropy(c, return_distribution=True),
+    ):
+        eager_h, eager_p = fn(cs)
+        jit_h, jit_p = jax.jit(fn)(cs)
+        np.testing.assert_allclose(np.asarray(jit_h), np.asarray(eager_h), atol=1e-5)
+        np.testing.assert_allclose(np.asarray(jit_p), np.asarray(eager_p), atol=1e-5)
+
+
+def test_lazy_dispatch_loads_jax_module_inside_jit() -> None:
+    """Calling generalized credal measures inside ``jax.jit`` first still triggers lazy JAX registration."""
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    program = (
+        "import sys; "
+        "import jax; "
+        "import jax.numpy as jnp; "
+        "from probly.quantification.measure.credal_set import lower_entropy, upper_entropy; "
+        "from probly.representation.credal_set.jax import JaxProbabilityIntervalsCredalSet; "
+        "cs = JaxProbabilityIntervalsCredalSet("
+        "lower_bounds=jnp.array([[0.1, 0.2, 0.1]]), "
+        "upper_bounds=jnp.array([[0.4, 0.6, 0.5]]),"
+        "); "
+        "assert 'probly.quantification.measure.credal_set.jax' not in sys.modules, 'preloaded'; "
+        "lo = jax.jit(lower_entropy)(cs); "
+        "assert 'probly.quantification.measure.credal_set.jax' in sys.modules, 'not lazy-loaded'; "
+        "hi = jax.jit(upper_entropy)(cs); "
+        "assert bool(jnp.all(hi >= lo - 1e-5)), (lo, hi)"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", program],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"

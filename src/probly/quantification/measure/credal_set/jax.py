@@ -7,10 +7,15 @@ from jax.core import Tracer
 import jax.numpy as jnp
 import jax.scipy.optimize
 
-from probly.representation.credal_set.jax import JaxConvexCredalSet
+from probly.representation.credal_set.jax import (
+    JaxConvexCredalSet,
+    JaxDirichletLevelSetCredalSet,
+    JaxProbabilityIntervalsCredalSet,
+)
 from probly.utils.jax import jax_entropy
 
 from ._common import (
+    _BISECTION_STEPS,
     LogBase,
     _amax,
     _amin,
@@ -55,6 +60,51 @@ def _jax_amin(values: jax.Array) -> jax.Array:
 def _jax_amax(values: jax.Array) -> jax.Array:
     """Return the maximum along the last axis."""
     return values.max(axis=-1)
+
+
+def _jax_box_max_entropy_distribution(lower: jax.Array, upper: jax.Array) -> jax.Array:
+    """Maximize entropy over ``{p : lower <= p <= upper, sum(p) = 1}`` using ``jax.lax.fori_loop``.
+
+    Avoids unrolling ``_BISECTION_STEPS`` iterations into the jaxpr when traced under ``jax.jit``.
+
+    Args:
+        lower: Lower probability envelope of shape ``(..., C)``.
+        upper: Upper probability envelope of shape ``(..., C)``.
+
+    Returns:
+        The maximum-entropy distributions of shape ``(..., C)``.
+    """
+    low = jnp.zeros(lower.shape[:-1], dtype=lower.dtype)
+    high = jnp.ones(lower.shape[:-1], dtype=lower.dtype)
+
+    def step(_: int, bounds: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
+        lo, hi = bounds
+        level = (lo + hi) / 2
+        too_small = jnp.clip(level[..., None], lower, upper).sum(axis=-1) < 1.0
+        return jnp.where(too_small, level, lo), jnp.where(too_small, hi, level)
+
+    low, high = jax.lax.fori_loop(0, _BISECTION_STEPS, step, (low, high))
+    level = (low + high) / 2
+    return jnp.clip(level[..., None], lower, upper)
+
+
+@upper_entropy.register((JaxProbabilityIntervalsCredalSet, JaxDirichletLevelSetCredalSet))
+def jax_envelope_upper_entropy(
+    credal_set: JaxProbabilityIntervalsCredalSet | JaxDirichletLevelSetCredalSet,
+    base: LogBase = None,
+    *,
+    return_distribution: bool = False,
+) -> jax.Array | tuple[jax.Array, jax.Array]:
+    """Compute the upper entropy of a JAX envelope-based credal set with ``jax.lax.fori_loop``.
+
+    Overrides the generic bisection implementation so ``jax.jit`` compiles a single loop
+    instead of unrolling ``_BISECTION_STEPS`` iterations.
+    """
+    p = _jax_box_max_entropy_distribution(credal_set.lower(), credal_set.upper())
+    result = _apply_base(jax_entropy(p), credal_set.num_classes, base)
+    if return_distribution:
+        return result, p
+    return result
 
 
 def _convex_entropy_fallback(vertices: jax.Array, weights: jax.Array) -> jax.Array:
