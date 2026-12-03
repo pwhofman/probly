@@ -94,7 +94,7 @@ def metrics_table(correct: list[bool], records: dict, n_boot: int = 1000) -> pd.
                 "prr": scores["prr"],
                 "aurc": scores["aurc"],
                 "ece": ece(record["uncertainty"], correct) if is_probability else float("nan"),
-                "n_failed": int(sum(record["failed"])),
+                "n_failed": int(np.sum(np.asarray(record["failed"], dtype=bool) | ~np.isfinite(record["uncertainty"]))),
             }
         )
     return pd.DataFrame(table).sort_values("auroc", ascending=False, ignore_index=True)
