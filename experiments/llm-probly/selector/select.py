@@ -26,7 +26,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field, replace
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, get_args
 
 from common.evaluate import auroc
 from common.io import RESULTS_ROOT
@@ -54,6 +54,17 @@ DEFAULT_REGISTRY: dict[str, dict] = {name: spec.to_dict() for name, spec in REGI
 # Failing does not depend on correctness, so using all questions leaks no labels.
 DEFAULT_MAX_FAILED = 0.05
 
+# How cost enters the choice (see select_method):
+# aware: cheapest method tied with the best; budget: the same, only methods within max_cost;
+# ignore: the method with the highest calibration AUROC.
+CostMode = Literal["aware", "budget", "ignore"]
+COST_MODES: tuple[str, ...] = get_args(CostMode)
+
+# Quality guard: a method can only be chosen if the lower end of its AUROC interval is above
+# this value, i.e. it is better than random (dummy_random). Without it, the wide intervals of
+# 100 calibration questions let a weak cheap method count as tied with the best.
+DEFAULT_MIN_AUROC_LOW = 0.5
+
 ALLOWED_ACCESS = {level: set(ACCESS_LEVELS[: i + 1]) for i, level in enumerate(ACCESS_LEVELS)}
 
 
@@ -71,6 +82,9 @@ class Selection:
         ranking: Step 3's table for the candidates (AUROC, PRR and intervals).
         excluded: Methods that were not candidates, with the reason.
         reason: One sentence for the demo and the profile.
+        cost_mode: How cost entered the choice, one of ``COST_MODES``.
+        below_guard: Methods whose AUROC interval does not stay above ``min_auroc_low``;
+            they are ranked and compared but never chosen.
     """
 
     model: str
@@ -81,6 +95,8 @@ class Selection:
     ranking: pd.DataFrame
     excluded: dict[str, str] = field(default_factory=dict)
     reason: str = ""
+    cost_mode: str = "aware"
+    below_guard: list[str] = field(default_factory=list)
 
 
 def filter_candidates(
@@ -163,8 +179,15 @@ def select_method(
     n_boot: int = DEFAULT_N_BOOT,
     seed: int = DEFAULT_SEED,
     max_failed: float = DEFAULT_MAX_FAILED,
+    cost_mode: str = "aware",
+    min_auroc_low: float = DEFAULT_MIN_AUROC_LOW,
 ) -> Selection:
     """Choose the cheapest method that is statistically tied with the best one.
+
+    ``cost_mode`` changes the last step: ``aware`` (default) takes the cheapest of the
+    best and its ties; ``budget`` does the same but requires ``max_cost``; ``ignore``
+    takes the best. In every mode, only methods whose AUROC interval lies above
+    ``min_auroc_low`` can be chosen.
 
     Args:
         table: Scores and labels of the calibration part (steps 1 and 2).
@@ -175,13 +198,22 @@ def select_method(
         n_boot: Number of bootstrap resamples.
         seed: Random seed for the resamples.
         max_failed: Methods with a larger share of failed questions are excluded.
+        cost_mode: ``aware``, ``budget`` or ``ignore`` (see above).
+        min_auroc_low: Quality guard; a method is chosen only if its ``auroc_low`` is above it.
 
     Returns:
         The selection with its reason.
 
     Raises:
-        ValueError: If no method is left after filtering.
+        ValueError: If ``cost_mode`` is unknown, ``budget`` has no ``max_cost``, no method is
+            left after filtering, or no method passes the quality guard.
     """
+    if cost_mode not in COST_MODES:
+        msg = f"cost_mode must be one of {COST_MODES}, got {cost_mode!r}"
+        raise ValueError(msg)
+    if cost_mode == "budget" and max_cost is None:
+        msg = "cost_mode 'budget' needs max_cost"
+        raise ValueError(msg)
     registry = DEFAULT_REGISTRY if registry is None else registry
     candidates, excluded = filter_candidates(table.methods, registry, access, max_cost)
     if "failed_fraction" in table.info.columns:
@@ -199,9 +231,17 @@ def select_method(
     others = [m for m in ranking.index if m != best]
     differences = paired_differences(table, best, others, n_boot=n_boot, seed=seed)
     tied = [m for m in others if differences[m]["high"] >= 0]
+    below_guard = [str(m) for m in ranking.index if ranking.loc[m, "auroc_low"] <= min_auroc_low]
 
-    # Cheapest among the best and its ties; equal cost -> higher AUROC; equal AUROC -> name (stable).
-    pool = [best, *tied]
+    # Pool: the best and its ties that pass the quality guard ("ignore": the best only).
+    pool = [m for m in ([best] if cost_mode == "ignore" else [best, *tied]) if m not in below_guard]
+    if not pool:
+        msg = (
+            f"{table.model}: no method is better than random (AUROC interval above {min_auroc_low}); "
+            f"best is {best} with interval low {ranking.loc[best, 'auroc_low']:.3f}"
+        )
+        raise ValueError(msg)
+    # Cheapest in the pool; equal cost -> higher AUROC; equal AUROC -> name (stable).
     chosen = min(pool, key=lambda m: (registry[m]["cost"], -ranking.loc[m, "auroc"], m))
 
     selection = Selection(
@@ -212,6 +252,8 @@ def select_method(
         differences=differences,
         ranking=ranking,
         excluded=excluded,
+        cost_mode=cost_mode,
+        below_guard=below_guard,
     )
     selection.reason = explain(selection, registry)
     return selection
@@ -221,6 +263,8 @@ def explain(selection: Selection, registry: dict[str, dict]) -> str:
     """One sentence on why the chosen method was selected."""
     chosen, best = selection.chosen, selection.best
     a = selection.ranking.loc[chosen, "auroc"]
+    if selection.cost_mode == "ignore":
+        return f"{chosen} has the highest AUROC ({a:.3f}); cost is ignored."
     if chosen == best:
         if not selection.tied:
             return f"{chosen} has the highest AUROC ({a:.3f}) and every other method is significantly worse."
@@ -309,6 +353,8 @@ def print_selection(selection: Selection, registry: dict[str, dict]) -> None:
             continue
         d = selection.differences[str(method)]
         tied = "yes" if method in selection.tied else "no"
+        if method in selection.below_guard:
+            tied += " (not better than random)"
         print(
             f"  {method:<27} {cost:>5g} {row.auroc:>6.3f}  {d['diff']:>+12.3f}  "
             f"[{d['low']:+.3f}, {d['high']:+.3f}]  {tied}"
@@ -326,6 +372,8 @@ def main() -> None:
     parser.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE)
     parser.add_argument("--access", default="white_box", choices=list(ALLOWED_ACCESS))
     parser.add_argument("--max-cost", type=float, default=None)
+    parser.add_argument("--cost-mode", default="aware", choices=COST_MODES)
+    parser.add_argument("--min-auroc-low", type=float, default=DEFAULT_MIN_AUROC_LOW)
     parser.add_argument("--n-boot", type=int, default=DEFAULT_N_BOOT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--save", action="store_true", help="write profiles/<model>.json")
@@ -340,6 +388,8 @@ def main() -> None:
             max_cost=args.max_cost,
             n_boot=args.n_boot,
             seed=args.seed,
+            cost_mode=args.cost_mode,
+            min_auroc_low=args.min_auroc_low,
         )
         print_selection(selection, DEFAULT_REGISTRY)
         if args.save:
