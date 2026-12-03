@@ -76,14 +76,18 @@ jobs:
           restore-keys: |
             sphinx-docs-${{ steps.docs-env.outputs.hash }}-
       - name: Remove cached output of deleted examples
-        # orphaned gallery pages are in no toctree and fail -W builds
+        # orphaned gallery pages are in no toctree and fail -W builds. Every
+        # example has a page, executed (plot_*) or not. sphinx-gallery keeps a
+        # gallery's cached sg_execution_times.rst when nothing in it ran, so
+        # that file would still link to the deleted example: it goes too, and
+        # is written anew.
         if: inputs.docs-cache
         run: |
           [ -d docs/source/auto_examples ] || exit 0
-          find docs/source/auto_examples -name 'plot_*.rst' | while read -r rst; do
+          find docs/source/auto_examples -name '*.rst' ! -name 'index.rst' ! -name 'sg_execution_times.rst' | while read -r rst; do
             rel="${rst#docs/source/auto_examples/}"
             if [ ! -f "examples/${rel%.rst}.py" ]; then
-              rm -f "${rst%.rst}".*
+              rm -f "${rst%.rst}".* "$(dirname "$rst")/sg_execution_times.rst"
             fi
           done
       - name: Normalize file mtimes for incremental build
