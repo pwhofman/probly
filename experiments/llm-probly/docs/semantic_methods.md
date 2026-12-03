@@ -240,3 +240,84 @@ All of them are `SemanticInputError`, a `ValueError`.
   both directions).
 - The graph scores follow LM-Polygraph's NLI versions with two documented
   differences (see `common/graph_measures.py`).
+
+## Validation spec (draft)
+
+Status: draft for the 6-day plan (Person C). Checks marked **Day 2** are implemented in
+`common/semantic_checks.py`; the two known problems have failing tests in
+`tests/test_semantic_validation.py` (`xfail(strict=True)`, fixed on Day 3).
+
+### Method check against the references
+
+Every formula was compared with its reference and recomputed by hand on a small example
+(3 samples; samples 1 and 2 agree, sample 3 differs; log-likelihoods -1, -1, -3).
+
+| Method | Reference | Result | Hand check |
+|---|---|---|---|
+| `semantic_entropy` | Farquhar et al. 2024, Kuhn et al. 2023 | matches: cluster mass = sum of the sample likelihoods, normalized; entropy over clusters | 0.236165 (code and by hand) |
+| `discrete_semantic_entropy` | Farquhar et al. 2024 (discrete variant) | matches: every sample counts equally | 0.636514 = H(2/3, 1/3) |
+| clustering | probly `HFGreedySemanticClusterer` | as documented under Limits: no contradiction in either direction and not neutral in both; compared with the first member of each cluster only | - |
+| `eig_val_laplacian` | Lin et al. 2024, LM-Polygraph `EigValLaplacian` | matches | two separate groups give 2.0 |
+| `deg_mat` | Lin et al. 2024, LM-Polygraph `DegMat` | matches | same graph: 1 - 5/9 = 0.4444 |
+| `eccentricity` | Lin et al. 2024, LM-Polygraph `Eccentricity` | matches | all samples agree gives 0.0 |
+| `num_semantic_sets` | Lin et al. 2024 | counts probly's clusters (documented difference) | - |
+| `cocoa_msp`, `cocoa_p_true` | Vashurin et al. 2025 | matches: u(greedy) x (1 - mean similarity of greedy to samples); NLI entailment instead of a cross-encoder (documented) | - |
+
+No method computes a wrong formula. The two known problems are in the inputs (below).
+
+### Known problems
+
+1. **Embedding similarity scale.** Under the embedding backend the matrix holds
+   `s / (s + threshold)` (`cosine_to_nli_probabilities`), at most about 0.53 for two different
+   texts, but exactly 1.0 for two identical texts (`expand_unique_nli`). The graph measures and
+   CoCoA read the entailment entry as a similarity, so a near-identical paraphrase (cosine 0.99,
+   value 0.524) looks almost as far away as an unrelated answer (cosine 0.5, value 0.357).
+   Expected: identical texts 1.0, every other pair its cosine similarity.
+2. **Rows without likelihoods.** On a text-only row (`samples_ll_mean: None`) both
+   `semantic_entropy` and `discrete_semantic_entropy` are failed, because both go through
+  `se_and_dse`. SE failing is correct (it needs the likelihoods; in a benchmark record it must
+   be `failed`, never NaN; the `semantic_scores` helper above still returns NaN).
+   Discrete SE only counts clusters and must work.
+
+### Probe pairs (any NLI model, Day 2)
+
+Run once when a semantic model is loaded, before any matrix is built. A model that fails a probe
+is rejected with a message naming the probe.
+
+| Probe | Pair | Expected |
+|---|---|---|
+| label mapping | the model's `id2label` | contradiction, neutral and entailment each found exactly once |
+| identical | "The capital of France is Paris." / the same text | entailment in both directions |
+| paraphrase | "Paris" / "The capital is Paris." | not contradiction in either direction |
+| contradiction | "The capital of France is Paris." / "The capital of France is Lyon." | contradiction in at least one direction |
+
+A model with permuted labels fails the identical probe (entailment would be read as another label).
+
+### Matrix invariants (every question matrix, Day 2)
+
+- Shape `(K+1, K+1, 3)`, greedy answer at index 0, last axis in `NLI_LABELS` order
+  (contradiction, neutral, entailment).
+- Off-diagonal entries are probabilities: finite, in [0, 1], each triple sums to 1 (tolerance 1e-4).
+- The diagonal is ignored (NaN allowed).
+- Two identical texts are entailment `[0, 0, 1]` in both directions.
+
+### Embedding invariants (embedding backend, Day 2)
+
+- Every embedding is finite and has unit length (tolerance 1e-4); a non-normalized embedder is rejected.
+- Cosine of identical texts is 1; all cosines lie in [-1, 1].
+- Two texts are in the same cluster exactly when their cosine is above the threshold.
+- After the Day 3 fix: the similarity read by the graph measures and CoCoA is the cosine
+  (identical = 1), monotone from identical over paraphrase to unrelated.
+
+### Clustering and score invariants
+
+- Cluster ids are `0, 1, ...` in order of first appearance; identical texts share a cluster.
+- `num_semantic_sets` = number of distinct ids, in [1, K].
+- `semantic_entropy` and `discrete_semantic_entropy` lie in [0, log K] and are 0 exactly when
+  there is one cluster.
+- Similarity matrix `W` of the graph measures: symmetric, in [0, 1], diagonal 1.
+- `eig_val_laplacian` in [1, K], exactly c for c disconnected groups of fully agreeing samples;
+  `deg_mat` in [0, 1), 0 when all similarities are 1; `eccentricity` 0 when all samples agree.
+- CoCoA inconsistency in [0, 1].
+- Failure semantics (benchmark records): a method that cannot be computed on a row marks it `failed`; it never
+  returns NaN or infinity.
