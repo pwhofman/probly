@@ -226,6 +226,17 @@ def test_failed_rows_keep_the_placeholder_on_scales_up_to_one():
     assert ranking_uncertainty([1.0, 1.0], [True, True]).tolist() == [1.0, 1.0]  # all failed: nothing to rank
 
 
+def test_non_finite_scores_count_as_failed():
+    # Review #138: a NaN among the real scores made the maximum NaN, so the failed row fell back to 1.0.
+    ranked = ranking_uncertainty([0.5, np.nan, 3.0, 1.0], [False, False, False, True])
+    assert np.isfinite(ranked).all()
+    assert ranked[1] > 3.0
+    assert ranked[3] > 3.0
+    assert ranked[[0, 2]].tolist() == [0.5, 3.0]
+    assert ranking_uncertainty([np.inf, 0.2], [False, False]).tolist() == [1.0, 0.2]
+    assert ranking_uncertainty([np.nan, np.nan], [False, True]).tolist() == [1.0, 1.0]
+
+
 def test_ranking_uncertainty_checks_the_shapes():
     with pytest.raises(ValueError, match="equally long"):
         ranking_uncertainty([0.1, 0.2], [False])

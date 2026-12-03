@@ -31,15 +31,16 @@ def ranking_uncertainty(uncertainty: ArrayLike, failed: ArrayLike) -> np.ndarray
     that goes above 1 (``msp``, semantic entropy, ``eig_val_laplacian`` >= 1) the
     placeholder would rank a failed question as fairly certain. Here it is raised
     just above the largest real score; on scales up to 1 it stays 1.0, so nothing
-    changes there. Use the result for AUROC, AURC, PRR and the bootstraps, and the
-    stored values for ECE. The file contract is unchanged.
+    changes there. A score that is not finite (NaN, inf) counts as failed too, so it
+    cannot pull the maximum to NaN. Use the result for AUROC, AURC, PRR and the
+    bootstraps, and the stored values for ECE. The file contract is unchanged.
 
     Args:
         uncertainty: Stored uncertainty per question.
         failed: Whether the method failed on each question.
 
     Returns:
-        A copy of the uncertainty with the failed questions at the top.
+        A copy of the uncertainty with the failed and non-finite questions at the top.
 
     Raises:
         ValueError: If the two inputs are not 1-D and equally long.
@@ -49,9 +50,12 @@ def ranking_uncertainty(uncertainty: ArrayLike, failed: ArrayLike) -> np.ndarray
     if u.shape != failed_mask.shape or u.ndim != 1:
         msg = f"uncertainty and failed must be 1-D and equally long, got {u.shape} and {failed_mask.shape}"
         raise ValueError(msg)
+    failed_mask = failed_mask | ~np.isfinite(u)  # NaN or inf counts as failed (CONTRACT.md rule 3)
     if failed_mask.any() and (~failed_mask).any():
         top = float(u[~failed_mask].max())
         u[failed_mask] = float(np.nextafter(top, np.inf)) if top >= 1.0 else 1.0
+    elif failed_mask.any():  # every question failed: nothing to rank, keep the placeholder
+        u[failed_mask] = 1.0
     return u
 
 
