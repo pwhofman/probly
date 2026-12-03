@@ -1,0 +1,131 @@
+"""Tests for the semantic model checks (``common/semantic_checks.py``).
+
+Fake models stand in for real ones, so nothing is downloaded: a rule-based NLI clusterer (also
+with permuted or unnamed labels) and fixed embedding vectors (also not normalized).
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from common.semantic_checks import (
+    EMBEDDING_PROBES,
+    SENTENCE,
+    SemanticModelError,
+    check_embedder,
+    check_label_mapping,
+    check_matrix,
+    check_nli_probes,
+    check_semantic_model,
+)
+import pytest
+import torch
+
+from probly.representer.embedder.huggingface import HFTextEmbedder
+from probly.representer.semantic_clustering.huggingface import HFEmbeddingSemanticClusterer
+
+NAMED = {0: "CONTRADICTION", 1: "NEUTRAL", 2: "ENTAILMENT"}
+CONTRADICTION, NEUTRAL, ENTAILMENT = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+
+
+def rule_nli(a: str, b: str) -> list[float]:
+    """Tiny NLI 'model': same text entails, Paris vs Lyon contradicts, everything else is neutral."""
+    if a == b:
+        return ENTAILMENT
+    if ("Lyon" in a) != ("Lyon" in b):
+        return CONTRADICTION
+    return NEUTRAL
+
+
+class FakeNliClusterer:
+    """Stand-in for ``HFGreedySemanticClusterer``: ``model.config.id2label`` and ``pairwise_nli``."""
+
+    def __init__(self, id2label: dict[int, str] | None = None, *, permute: bool = False) -> None:
+        self.model = SimpleNamespace(config=SimpleNamespace(id2label=id2label or NAMED))
+        self.permute = permute
+
+    def pairwise_nli(self, texts: list[str], *, deduplicate: bool = True) -> torch.Tensor:
+        matrix = torch.tensor([[rule_nli(a, b) for b in texts] for a in texts])
+        return matrix.flip(-1) if self.permute else matrix  # permuted: entailment read as contradiction
+
+
+def embedding_clusterer(vectors: dict[str, list[float]]) -> HFEmbeddingSemanticClusterer:
+    class Model:
+        def encode(self, sentences: list[str], **kwargs: object) -> torch.Tensor:
+            return torch.tensor([vectors[s] for s in sentences], dtype=torch.float32)
+
+    return HFEmbeddingSemanticClusterer(HFTextEmbedder(Model()), threshold=0.9)
+
+
+GOOD_VECTORS = {
+    SENTENCE: [1.0, 0.0],
+    EMBEDDING_PROBES["paraphrase"][1]: [0.95, 0.3122499],
+    EMBEDDING_PROBES["unrelated"][1]: [0.0, 1.0],
+}
+
+
+def test_a_correct_nli_model_passes():
+    check_semantic_model(FakeNliClusterer())
+
+
+def test_permuted_labels_are_rejected_by_the_probes():
+    with pytest.raises(SemanticModelError, match="identical"):
+        check_nli_probes(FakeNliClusterer(permute=True))
+
+
+@pytest.mark.parametrize(
+    "id2label",
+    [
+        {0: "LABEL_0", 1: "LABEL_1", 2: "LABEL_2"},  # names missing: the order would be a guess
+        {0: "entailment", 1: "neutral", 2: "entailment"},  # contradiction missing, entailment twice
+    ],
+)
+def test_label_names_must_cover_each_label_once(id2label):
+    with pytest.raises(SemanticModelError, match="label mapping"):
+        check_label_mapping(FakeNliClusterer(id2label).model)
+
+
+def test_label_names_in_any_order_and_case_are_accepted():
+    check_label_mapping(FakeNliClusterer({0: "entailment", 1: "Neutral", 2: "CONTRADICTION"}).model)
+
+
+def test_a_normalized_embedder_passes():
+    check_semantic_model(embedding_clusterer(GOOD_VECTORS))
+
+
+def test_a_non_normalized_embedder_is_rejected():
+    doubled = {text: [2 * x for x in vector] for text, vector in GOOD_VECTORS.items()}
+    with pytest.raises(SemanticModelError, match="unit-length"):
+        check_embedder(embedding_clusterer(doubled))
+
+
+def test_an_embedder_that_ranks_unrelated_text_closer_is_rejected():
+    swapped = {**GOOD_VECTORS, EMBEDDING_PROBES["unrelated"][1]: [0.99, 0.1410674]}
+    with pytest.raises(SemanticModelError, match="paraphrase"):
+        check_embedder(embedding_clusterer(swapped))
+
+
+def test_matrix_check_accepts_probabilities_and_ignores_the_diagonal():
+    matrix = torch.tensor([[ENTAILMENT, NEUTRAL], [CONTRADICTION, ENTAILMENT]])
+    matrix[0, 0] = float("nan")
+    check_matrix(matrix)
+
+
+@pytest.mark.parametrize(
+    ("entry", "match"),
+    [([0.5, 0.5, 0.5], "sum to 1"), ([float("nan"), 0.5, 0.5], "finite"), ([1.5, -0.5, 0.0], r"\[0, 1\]")],
+)
+def test_matrix_check_rejects_bad_entries(entry, match):
+    matrix = torch.tensor([[ENTAILMENT, entry], [NEUTRAL, ENTAILMENT]])
+    with pytest.raises(SemanticModelError, match=match):
+        check_matrix(matrix)
+
+
+def test_matrix_check_rejects_a_wrong_shape():
+    with pytest.raises(SemanticModelError, match="shape"):
+        check_matrix(torch.zeros(3, 3, 2))
+
+
+def test_embedding_matrices_pass_the_matrix_check():
+    clusterer = embedding_clusterer(GOOD_VECTORS)
+    check_matrix(clusterer.pairwise_nli([SENTENCE, SENTENCE, *(b for _, b in EMBEDDING_PROBES.values())]))
