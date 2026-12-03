@@ -3,6 +3,7 @@
 Run from ``experiments/llm-probly``::
 
     uv run python -m cli run --config configs/qwen0.5b_triviaqa_200.yaml   # whole chain for one config
+    uv run python -m cli plan --config configs/qwen0.5b_triviaqa_200.yaml  # the runs a config describes
     uv run python -m cli methods                                            # the method registry
     uv run python -m cli methods --access text_only --max-cost 11           # what an API-only user can run
     uv run python -m cli generate --model qwen0.5b --n 1000                 # one step on its own
@@ -58,6 +59,66 @@ def methods_command(args: argparse.Namespace) -> None:
         print(f"{row}{needs:<28}{spec.note}")
 
 
+def cache_status(config: dict) -> str:
+    """``new``, ``exists``, or ``exists, float16 != float32`` when the cache was made with another precision."""
+    from common.data import cache_path  # noqa: PLC0415
+
+    path = cache_path(config["model"], config["n"], config["dataset"])
+    if not path.exists():
+        return "new"
+    meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
+    used = json.loads(meta.read_text())["settings"]["precision"] if meta.exists() else config["precision"]
+    return "exists" if used == config["precision"] else f"exists, {used} != {config['precision']} (run stops)"
+
+
+def plan_command(args: argparse.Namespace) -> None:
+    """Print the runs a config describes and their time estimate, without running anything."""
+    from common.config import read_config, run_name, swept_keys  # noqa: PLC0415 - imports torch
+    from common.data import cache_path  # noqa: PLC0415
+    from scripts.generate import MODELS  # noqa: PLC0415
+    from scripts.run_benchmark import limit_problem, load_runs  # noqa: PLC0415
+
+    args.methods, args.skip_model_methods, args.force = None, False, False  # what `cli run` does by default
+    try:
+        runs = load_runs(args)
+    except (TypeError, ValueError) as error:
+        msg = f"{args.config}: {error}"
+        raise SystemExit(msg) from error
+    unknown_models = sorted({config["model"] for config, _ in runs} - set(MODELS))
+    if unknown_models:
+        msg = f"{args.config}: unknown models {unknown_models}; known: {sorted(MODELS)}"
+        raise SystemExit(msg)
+
+    swept = swept_keys(read_config(args.config))
+    caches = {(config["model"], config["dataset"], config["n"]) for config, _ in runs}
+    new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1]).exists())
+    print(f"{args.config}: {len(runs)} run(s)" + (f", sweep over {', '.join(swept)}" if swept else ""))
+    print(f"generation caches: {len(caches)} needed, {len(caches) - len(new)} exist, {len(new)} to generate\n")
+
+    columns = ["#", "results folder", *swept, "methods", "cache"]
+    rows = [
+        [
+            str(i),
+            f"results/{run_name(config)}/",
+            *(str(config[key]) for key in swept),
+            str(len(methods)),
+            cache_status(config),
+        ]
+        for i, (config, methods) in enumerate(runs, start=1)
+    ]
+    widths = [max(len(row[j]) for row in [columns, *rows]) for j in range(len(columns))]
+    for row in [columns, ["-" * w for w in widths], *rows]:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+    print("\nsettings of every run:" if not swept else "\nsettings shared by all runs:")
+    for key, value in runs[0][0].items():
+        if key not in swept:
+            print(f"  {key}: {value}")
+    print()
+    problem = limit_problem(runs, args)
+    print(f"cli run would stop: {problem}" if problem else "within the limits: cli run would start")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Parser with one subcommand per action."""
     from scripts import run_benchmark  # noqa: PLC0415 - keeps `cli methods` free of pandas/yaml
@@ -70,6 +131,13 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="generate -> label -> methods -> evaluate -> table for one config")
     run_benchmark.add_arguments(run)
     run.set_defaults(handler=run_benchmark.run)
+
+    plan = sub.add_parser("plan", help="list the runs a config describes, without running anything")
+    plan.add_argument("--config", required=True, help="path to a YAML file in configs/")
+    plan.add_argument("--semantic-backend", choices=("nli", "embedding"), help="same as for run")
+    plan.add_argument("--max-hours", type=float, help="limit of the estimated time (overrides the config)")
+    plan.add_argument("--max-runs", type=int, help="limit of the number of runs (overrides the config)")
+    plan.set_defaults(handler=plan_command)
 
     methods = sub.add_parser("methods", help="list the method registry (family, access, cost)")
     methods.add_argument("--access", default="white_box", choices=ACCESS_LEVELS, help="model access you have")
