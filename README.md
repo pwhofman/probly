@@ -376,7 +376,7 @@ New to `probly`? Start with the [user guide](https://pwhofman.github.io/probly/l
 Contributions are welcome - see [CONTRIBUTING.md](https://github.com/pwhofman/probly/blob/main/.github/CONTRIBUTING.md) for guidelines on adding methods, representations, or evaluation protocols.
 
 ## 📜 License
-This project is licensed under the [Apache License 2.0](https://github.com/pwhofman/probly/blob/main/LICENSE). Releases up to and including v0.9.1 were published under the MIT License; the attribution notices for that code and for bundled third-party code are kept in [NOTICE](https://github.com/pwhofman/probly/blob/main/NOTICE).
+This project is licensed under the [Apache License 2.0](https://github.com/pwhofman/probly/blob/main/LICENSE). Releases up to and including v0.9.1 were published under the MIT License; the MIT notice for that code is kept in [NOTICE](https://github.com/pwhofman/probly/blob/main/NOTICE).
 
 ---
 Built with ❤️ by the probly team.
