@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from numpy.typing import ArrayLike
 
 SCHEMA_VERSION = 1
@@ -35,6 +37,8 @@ CalibrationType = Literal["none", "platt", "isotonic"]
 FAMILIES = ("agreement", "self_eval", "baseline", "hybrid")
 ACCESS_LEVELS = ("text_only", "logprobs", "white_box")
 CALIBRATION_TYPES = ("none", "platt", "isotonic")
+# Name of the method combination (selector/combine.py) when the selector chooses it.
+STACK = "stack"
 
 
 @dataclass
@@ -60,7 +64,8 @@ class MethodChoice:
         access: What the method needs from the model (``common/registry.py``).
         cost: Generation passes per question, greedy answer included (``common/registry.py``).
         parameters: Settings the API needs to run the method (e.g. ``{"n_samples": 10}``).
-            For ``"stack"``: ``methods``, ``weights``, ``intercept``, ``means``, ``stds``.
+            For ``"stack"``: ``methods``, ``weights``, ``intercept`` and per method ``knots``
+            (``x``, ``y``: its quantile normalization); see ``stack_uncertainty``.
         probability: True if ``1 - uncertainty`` is already a probability of being correct.
     """
 
@@ -143,7 +148,22 @@ def validate_profile(profile: Profile) -> list[str]:
     if not 0 < profile.calibration_size < profile.n_questions:
         problems.append(f"calibration_size must be between 1 and {profile.n_questions - 1}")
     problems.extend(_calibration_problems(profile.calibration))
+    if profile.method.name == STACK:
+        problems.extend(_stack_problems(profile.method.parameters))
     return problems
+
+
+def _stack_problems(parameters: dict[str, Any]) -> list[str]:
+    """Check that a stack's parameters can be applied by ``stack_uncertainty``."""
+    missing = {"methods", "weights", "intercept", "knots"} - parameters.keys()
+    if missing:
+        return [f"stack parameters miss {sorted(missing)}"]
+    methods, weights, knots = parameters["methods"], parameters["weights"], parameters["knots"]
+    if not methods or len(methods) != len(weights):
+        return ["stack needs one weight per method"]
+    if set(knots) != set(methods):
+        return ["stack needs quantile knots for every method"]
+    return []
 
 
 def _calibration_problems(calibration: Calibration) -> list[str]:
@@ -212,6 +232,30 @@ def load_profile(path: str | Path) -> Profile:
     return profile
 
 
+def stack_uncertainty(parameters: dict[str, Any], scores: Mapping[str, ArrayLike]) -> np.ndarray:
+    """Uncertainty of the stack, ``1 - P(correct)``, from its members' raw uncertainties.
+
+    Same numbers as ``selector.combine.stack_uncertainty`` on the fitted sklearn model,
+    computed from the profile alone, so the API needs no sklearn object.
+
+    Args:
+        parameters: ``profile.method.parameters`` of a stack profile.
+        scores: Raw uncertainty of every member method, one value or an array each.
+
+    Returns:
+        The stack's uncertainty in [0, 1]; pass it to ``confidence`` like any other method's.
+
+    Raises:
+        KeyError: If a member method's score is missing.
+    """
+    z = np.asarray(parameters["intercept"], dtype=float)
+    for method, weight in zip(parameters["methods"], parameters["weights"], strict=True):
+        knots = parameters["knots"][method]
+        u = np.asarray(scores[method], dtype=float)
+        z = z + weight * np.interp(u, knots["x"], knots["y"], left=0.0, right=1.0)
+    return 1.0 - 1.0 / (1.0 + np.exp(-z))
+
+
 def confidence(profile: Profile, uncertainty: ArrayLike) -> np.ndarray:
     """Turn the chosen method's raw uncertainty into a confidence in [0, 1].
 
@@ -220,6 +264,7 @@ def confidence(profile: Profile, uncertainty: ArrayLike) -> np.ndarray:
     Args:
         profile: Profile of the model that produced the answer.
         uncertainty: Raw uncertainty (higher = more uncertain), one value or an array.
+            For a stack profile: the output of ``stack_uncertainty``.
 
     Returns:
         Confidence that the answer is correct, same shape as ``uncertainty``.

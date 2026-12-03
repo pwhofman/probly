@@ -30,18 +30,18 @@ from typing import TYPE_CHECKING, Literal, get_args
 
 from common.evaluate import auroc
 from common.io import RESULTS_ROOT
-from common.registry import ACCESS_LEVELS, REGISTRY
+from common.registry import ACCESS_LEVELS, REGISTRY, combined_cost
 import numpy as np
+import pandas as pd
 
 from selector.calibrate import calibrate_profile
-from selector.profile import MethodChoice, Metrics, Profile, save_profile
+from selector.profile import STACK, MethodChoice, Metrics, Profile, save_profile, stack_uncertainty
 from selector.rank import DEFAULT_ALPHA, DEFAULT_N_BOOT, bootstrap_indices, rank_methods
 from selector.split import DEFAULT_CALIBRATION_SIZE, DEFAULT_SEED, Split, make_split, subset
 from selector.table import load_score_table
 
 if TYPE_CHECKING:
-    import pandas as pd
-
+    from selector.combine import StackReport
     from selector.table import ScoreTable
 
 # Family, access level and cost of every method come from the method registry (common/registry.py).
@@ -277,7 +277,7 @@ def explain(selection: Selection, registry: dict[str, dict]) -> str:
     return (
         f"{chosen} (AUROC {a:.3f}) is not significantly worse than the best, {best} "
         f"(difference {d['diff']:+.3f}, 95 % interval [{d['low']:+.3f}, {d['high']:+.3f}]), "
-        f"and costs {ratio:g}x less."
+        f"and costs {ratio:.3g}x less."
     )
 
 
@@ -341,6 +341,121 @@ def build_profile(
     )
 
 
+def consider_stack(
+    selection: Selection,
+    calibration: ScoreTable,
+    held_out: ScoreTable,
+    max_cost: float | None = None,
+    n_boot: int = DEFAULT_N_BOOT,
+    seed: int = DEFAULT_SEED,
+) -> tuple[StackReport | None, str]:
+    """Decide whether the stack of all candidates replaces the chosen single method.
+
+    The stack is chosen only if its held-out AUROC improvement over the best single method
+    has a 95 % interval above 0, and its combined cost (shared samples and NLI counted once,
+    ``common.registry.combined_cost``) fits the budget.
+
+    Args:
+        selection: The single-method selection on the calibration part.
+        calibration: The calibration part (the stack is fitted here).
+        held_out: The held-out part (the comparison is made here).
+        max_cost: Budget per question; ``None`` = no limit.
+        n_boot: Bootstrap resamples for the held-out interval.
+        seed: Random seed.
+
+    Returns:
+        The stack report if the stack is chosen, else ``None``; and one sentence on why.
+    """
+    from selector.combine import compare_stack  # noqa: PLC0415 - selector.combine imports this module
+
+    members = [str(m) for m in selection.ranking.index]
+    if len(members) < 2:
+        return None, "stack not considered: fewer than two candidate methods"
+    cost = combined_cost(members).total
+    if max_cost is not None and cost > max_cost:
+        return None, f"stack not considered: its cost {cost:g} is above the budget {max_cost:g}"
+    report = compare_stack(
+        replace(calibration, scores=calibration.scores[members]),
+        replace(held_out, scores=held_out.scores[members]),
+        n_boot=n_boot,
+        seed=seed,
+    )
+    d = report.held_out_difference
+    summary = (
+        f"stack of {len(members)} methods vs {report.best}: held-out AUROC "
+        f"{report.held_out_stack_auroc:.3f} vs {report.held_out_best_auroc:.3f} "
+        f"(difference {d['diff']:+.3f}, 95 % interval [{d['low']:+.3f}, {d['high']:+.3f}]), cost {cost:g}"
+    )
+    if d["low"] > 0:
+        return report, f"{summary}: significantly better, so the stack is chosen."
+    return None, f"{summary}: not significantly better, so {selection.chosen} stays."
+
+
+def build_stack_profile(
+    report: StackReport,
+    selection: Selection,
+    table: ScoreTable,
+    split: Split,
+    reason: str,
+    registry: dict[str, dict] | None = None,
+    dataset: str = "triviaqa",
+    model_id: str | None = None,
+    n_boot: int = DEFAULT_N_BOOT,
+) -> Profile:
+    """Profile for a chosen stack: the member scores combined by ``profile.stack_uncertainty``.
+
+    The stack's output ``1 - P(correct)`` is already a probability, so the profile has no
+    extra calibration map. Its calibration metrics are in-sample (the stack was fitted on
+    that part); the held-out metrics are the honest ones.
+
+    Args:
+        report: The stack report from ``consider_stack``.
+        selection: The single-method selection (for the candidate metrics).
+        table: The full table of the model (both parts).
+        split: The split the selection was made on.
+        reason: The sentence from ``consider_stack``.
+        registry: The registry the selection used.
+        dataset: Dataset name.
+        model_id: Hugging Face id of the model. Read from a member's result file when ``None``.
+        n_boot: Bootstrap resamples for the metric intervals.
+
+    Returns:
+        A profile ready for ``save_profile``.
+    """
+    registry = DEFAULT_REGISTRY if registry is None else registry
+    members = report.methods
+    metrics = {}
+    for part, ids in (("calibration", split.calibration), ("held_out", split.held_out)):
+        part_table = subset(table, ids)
+        u = stack_uncertainty(report.parameters, {m: part_table.scores[m].to_numpy(dtype=float) for m in members})
+        with_stack = replace(part_table, scores=pd.DataFrame({STACK: u}, index=part_table.scores.index))
+        metrics[part] = to_metrics(rank_methods(with_stack, n_boot=n_boot, seed=split.seed).loc[STACK])
+    if model_id is None:
+        result_file = RESULTS_ROOT / table.model / table.run / f"{members[0]}.json"
+        model_id = json.loads(result_file.read_text())["model"]
+    levels = [registry[m]["access"] for m in members]
+    return Profile(
+        model=table.model,
+        model_id=model_id,
+        dataset=dataset,
+        n_questions=len(table.correct),
+        split_seed=split.seed,
+        calibration_size=len(split.calibration),
+        method=MethodChoice(
+            name=STACK,
+            family="hybrid",
+            access=max(levels, key=ACCESS_LEVELS.index),
+            cost=float(combined_cost(members).total),
+            parameters=report.parameters,
+            probability=True,
+        ),
+        reason=reason,
+        calibration_metrics=metrics["calibration"],
+        held_out_metrics=metrics["held_out"],
+        candidates={str(m): to_metrics(row) for m, row in selection.ranking.iterrows()},
+    )
+
+
 def print_selection(selection: Selection, registry: dict[str, dict]) -> None:
     """Print the choice, the comparison with the best, and the exclusions."""
     print(f"\n{selection.model}: chosen {selection.chosen}")
@@ -377,6 +492,9 @@ def main() -> None:
     parser.add_argument("--n-boot", type=int, default=DEFAULT_N_BOOT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--save", action="store_true", help="write profiles/<model>.json")
+    parser.add_argument(
+        "--stack", action="store_true", help="also fit the stack; it replaces the choice if significantly better"
+    )
     args = parser.parse_args()
 
     for model in args.models.split(","):
@@ -392,6 +510,21 @@ def main() -> None:
             min_auroc_low=args.min_auroc_low,
         )
         print_selection(selection, DEFAULT_REGISTRY)
+        stack = None
+        if args.stack:
+            stack, stack_reason = consider_stack(
+                selection,
+                subset(table, split.calibration),
+                subset(table, split.held_out),
+                max_cost=args.max_cost,
+                n_boot=args.n_boot,
+                seed=args.seed,
+            )
+            print(f"  {stack_reason}")
+            if stack is not None and args.save:
+                profile = build_stack_profile(stack, selection, table, split, stack_reason, dataset=args.dataset)
+                print(f"  saved {save_profile(profile)}")
+                continue
         if args.save:
             profile = build_profile(selection, table, split, dataset=args.dataset)
             u = table.scores[selection.chosen]

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from common.evaluate import auroc
 import numpy as np
@@ -116,6 +116,31 @@ def stack_weights(model: GridSearchCV, methods: list[str]) -> dict[str, float]:
     return {method: float(w) for method, w in zip(methods, coefficients, strict=True)}
 
 
+def stack_parameters(model: GridSearchCV, methods: list[str]) -> dict[str, Any]:
+    """Everything needed to recompute the stack without sklearn, for the profile.
+
+    ``selector.profile.stack_uncertainty`` applies them: each member score goes through
+    its quantile knots, then ``P(correct) = sigmoid(intercept + sum(weight * normalized))``.
+
+    Args:
+        model: The fitted search from ``fit_stack``.
+        methods: The member methods, in the order they were fitted.
+
+    Returns:
+        ``methods``, ``weights``, ``intercept`` and per method ``knots`` (``x``, ``y``).
+    """
+    normalizer, regression = model.best_estimator_[0], model.best_estimator_[-1]
+    return {
+        "methods": list(methods),
+        "weights": [float(w) for w in regression.coef_[0]],
+        "intercept": float(regression.intercept_[0]),
+        "knots": {
+            method: {"x": values.tolist(), "y": cdf.tolist()}
+            for method, (values, cdf) in zip(methods, normalizer.knots_, strict=True)
+        },
+    }
+
+
 def cross_validated_comparison(
     table: ScoreTable, methods: list[str], folds: int = DEFAULT_FOLDS, seed: int = DEFAULT_SEED
 ) -> tuple[float, float]:
@@ -164,6 +189,7 @@ class StackReport:
         held_out_difference: ``diff``, ``low`` and ``high`` of AUROC(stack) - AUROC(best) on the
             held-out part, with a paired 95 % bootstrap interval.
         weights: Weight of each method in the stack fitted on the whole calibration part.
+        parameters: That stack as plain numbers (``stack_parameters``), for the profile.
     """
 
     model: str
@@ -175,6 +201,7 @@ class StackReport:
     held_out_stack_auroc: float
     held_out_difference: dict[str, float]
     weights: dict[str, float]
+    parameters: dict[str, Any]
 
 
 def compare_stack(
@@ -217,6 +244,7 @@ def compare_stack(
         held_out_stack_auroc=auroc(with_stack.scores[STACK].to_numpy(dtype=float), y_out),
         held_out_difference=difference,
         weights=stack_weights(model, methods),
+        parameters=stack_parameters(model, methods),
     )
 
 
