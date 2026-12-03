@@ -45,7 +45,7 @@ from probly.representation.distribution.torch_categorical import (
 def _binary_clf_curve(y_true: torch.Tensor, y_score: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Count false and true positives at every score threshold, along the last axis.
 
-    Adapted from scikit-learn's ``sklearn.metrics._ranking._binary_clf_curve`` (BSD-3-Clause). Samples are
+    Adapted from scikit-learn's ``sklearn.metrics._ranking._binary_clf_curve`` (BSD-3-Clause; see NOTICE). Samples are
     ranked by decreasing score and the counts after accepting each sample are recorded. Equal scores form a
     single threshold: sklearn keeps only the last index of every run of equal scores, which makes the number
     of thresholds depend on the data, whereas this batched version maps every sample to the last index of its

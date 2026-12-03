@@ -1,5 +1,7 @@
 """ResNet in PyTorch. Source: https://github.com/kuangliu/pytorch-cifar.
 
+Copyright (c) 2017 liukuang, MIT License; see the NOTICE file at the repository root.
+
 For Pre-activation ResNet, see 'preact_resnet.py'.
 
 Reference:
