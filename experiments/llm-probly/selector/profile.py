@@ -22,9 +22,14 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from numpy.typing import ArrayLike
 
-SCHEMA_VERSION = 1
+# Version 2 adds the budget tiers (``Profile.tiers``) and the selector settings.
+# Version 1 files still load; they have no tiers.
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 PROFILES_ROOT = Path(__file__).resolve().parent.parent / "profiles"
 
 Family = Literal["agreement", "self_eval", "baseline", "hybrid"]
@@ -35,6 +40,13 @@ CalibrationType = Literal["none", "platt", "isotonic"]
 FAMILIES = ("agreement", "self_eval", "baseline", "hybrid")
 ACCESS_LEVELS = ("text_only", "logprobs", "white_box")
 CALIBRATION_TYPES = ("none", "platt", "isotonic")
+# Budgets (generation passes per question) the selector precomputes a choice for, so the API
+# can serve a lower budget without rerunning it: greedy only, one extra call, samples, samples +
+# NLI, + one more call, unlimited. JSON has no infinity, so the keys are strings.
+BUDGET_TIERS: dict[str, float] = {"1": 1.0, "2": 2.0, "11": 11.0, "12": 12.0, "13": 13.0, "inf": math.inf}
+
+# Name of the method combination (selector/combine.py) when the selector chooses it.
+STACK = "stack"
 
 
 @dataclass
@@ -60,7 +72,8 @@ class MethodChoice:
         access: What the method needs from the model (``common/registry.py``).
         cost: Generation passes per question, greedy answer included (``common/registry.py``).
         parameters: Settings the API needs to run the method (e.g. ``{"n_samples": 10}``).
-            For ``"stack"``: ``methods``, ``weights``, ``intercept``, ``means``, ``stds``.
+            For ``"stack"``: ``methods``, ``weights``, ``intercept`` and per method ``knots``
+            (``x``, ``y``: its quantile normalization); see ``stack_uncertainty``.
         probability: True if ``1 - uncertainty`` is already a probability of being correct.
     """
 
@@ -93,6 +106,25 @@ class Calibration:
 
 
 @dataclass
+class TierChoice:
+    """The selector's choice for one access level and one budget tier.
+
+    Attributes:
+        method: Chosen single method.
+        cost: Its cost per question (``common/registry.py``).
+        auroc: Its AUROC on the calibration part.
+        probability: True if ``1 - uncertainty`` is already a probability.
+        calibration: Map from its raw uncertainty to a confidence, fitted like the main one.
+    """
+
+    method: str
+    cost: float
+    auroc: float
+    probability: bool = False
+    calibration: Calibration = field(default_factory=Calibration)
+
+
+@dataclass
 class Profile:
     """Everything the API and the demo need to know about one model.
 
@@ -109,7 +141,11 @@ class Profile:
         held_out_metrics: Metrics of the chosen method on the held-out part (filled by ``--save``).
         calibration: How to turn the raw score into a confidence.
         candidates: Calibration-part metrics of every method that was compared.
-        schema_version: Version of this format. The loader refuses other versions.
+        tiers: Per access level, per budget tier key (``BUDGET_TIERS``): the choice within
+            that budget, or ``None`` if no method fits (schema 2; empty in version 1 files).
+        cost_mode: Cost mode the selector ran with (``selector.select.COST_MODES``).
+        min_auroc_low: Quality guard the selector ran with.
+        schema_version: Version of this format, one of ``SUPPORTED_SCHEMA_VERSIONS``.
         created_at: When the profile was written (UTC, ISO 8601).
     """
 
@@ -125,6 +161,9 @@ class Profile:
     held_out_metrics: Metrics | None = None
     calibration: Calibration = field(default_factory=Calibration)
     candidates: dict[str, Metrics] = field(default_factory=dict)
+    tiers: dict[str, dict[str, TierChoice | None]] = field(default_factory=dict)
+    cost_mode: str = "aware"
+    min_auroc_low: float = 0.5
     schema_version: int = SCHEMA_VERSION
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
 
@@ -132,8 +171,8 @@ class Profile:
 def validate_profile(profile: Profile) -> list[str]:
     """Return a list of problems; an empty list means the profile is valid."""
     problems = []
-    if profile.schema_version != SCHEMA_VERSION:
-        problems.append(f"schema_version is {profile.schema_version}, expected {SCHEMA_VERSION}")
+    if profile.schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+        problems.append(f"schema_version is {profile.schema_version}, expected one of {SUPPORTED_SCHEMA_VERSIONS}")
     if profile.method.family not in FAMILIES:
         problems.append(f"method.family must be one of {FAMILIES}, got {profile.method.family!r}")
     if profile.method.access not in ACCESS_LEVELS:
@@ -143,7 +182,61 @@ def validate_profile(profile: Profile) -> list[str]:
     if not 0 < profile.calibration_size < profile.n_questions:
         problems.append(f"calibration_size must be between 1 and {profile.n_questions - 1}")
     problems.extend(_calibration_problems(profile.calibration))
+    if profile.method.name == STACK:
+        problems.extend(_stack_problems(profile.method.parameters))
+    problems.extend(_tier_problems(profile.tiers))
     return problems
+
+
+def _tier_problems(tiers: dict[str, dict[str, TierChoice | None]]) -> list[str]:
+    """Check the access levels, tier keys and calibrations of the budget tiers."""
+    problems = []
+    for access, by_budget in tiers.items():
+        if access not in ACCESS_LEVELS:
+            problems.append(f"tiers: unknown access level {access!r}")
+        for key, choice in by_budget.items():
+            if key not in BUDGET_TIERS:
+                problems.append(f"tiers[{access}]: unknown budget tier {key!r}, expected one of {list(BUDGET_TIERS)}")
+            elif choice is not None and choice.cost > BUDGET_TIERS[key]:
+                problems.append(f"tiers[{access}][{key}]: {choice.method} costs {choice.cost:g}, above the tier")
+            if choice is not None:
+                problems.extend(f"tiers[{access}][{key}]: {p}" for p in _calibration_problems(choice.calibration))
+    return problems
+
+
+def tier_choice(profile: Profile, access: str, budget: float | None = None) -> TierChoice | None:
+    """The precomputed choice for an access level and a budget (the API's lookup).
+
+    The largest tier that fits the budget is used, e.g. budget 5 -> tier ``"2"``.
+
+    Args:
+        profile: A schema-2 profile with tiers.
+        access: The access level the caller has.
+        budget: Highest cost per question; ``None`` = no limit.
+
+    Returns:
+        The choice, or ``None`` if the profile has no tiers for that access level or no
+        method fits the budget.
+    """
+    by_budget = profile.tiers.get(access, {})
+    limit = math.inf if budget is None else budget
+    fitting = [key for key, value in BUDGET_TIERS.items() if value <= limit and key in by_budget]
+    if not fitting:
+        return None
+    return by_budget[max(fitting, key=lambda key: BUDGET_TIERS[key])]
+
+
+def _stack_problems(parameters: dict[str, Any]) -> list[str]:
+    """Check that a stack's parameters can be applied by ``stack_uncertainty``."""
+    missing = {"methods", "weights", "intercept", "knots"} - parameters.keys()
+    if missing:
+        return [f"stack parameters miss {sorted(missing)}"]
+    methods, weights, knots = parameters["methods"], parameters["weights"], parameters["knots"]
+    if not methods or len(methods) != len(weights):
+        return ["stack needs one weight per method"]
+    if set(knots) != set(methods):
+        return ["stack needs quantile knots for every method"]
+    return []
 
 
 def _calibration_problems(calibration: Calibration) -> list[str]:
@@ -201,6 +294,10 @@ def load_profile(path: str | Path) -> Profile:
             "held_out_metrics": Metrics(**data["held_out_metrics"]) if data.get("held_out_metrics") else None,
             "calibration": Calibration(**data.get("calibration", {})),
             "candidates": {name: Metrics(**m) for name, m in data.get("candidates", {}).items()},
+            "tiers": {
+                access: {key: _tier_from_dict(choice) for key, choice in by_budget.items()}
+                for access, by_budget in data.get("tiers", {}).items()
+            },
         }
         profile = Profile(**fields)
     except (KeyError, TypeError) as error:
@@ -212,6 +309,43 @@ def load_profile(path: str | Path) -> Profile:
     return profile
 
 
+def stack_uncertainty(parameters: dict[str, Any], scores: Mapping[str, ArrayLike]) -> np.ndarray:
+    """Uncertainty of the stack, ``1 - P(correct)``, from its members' raw uncertainties.
+
+    Same numbers as ``selector.combine.stack_uncertainty`` on the fitted sklearn model,
+    computed from the profile alone, so the API needs no sklearn object.
+
+    Args:
+        parameters: ``profile.method.parameters`` of a stack profile.
+        scores: Raw uncertainty of every member method, one value or an array each.
+
+    Returns:
+        The stack's uncertainty in [0, 1]; pass it to ``confidence`` like any other method's.
+
+    Raises:
+        KeyError: If a member method's score is missing.
+    """
+    z = np.asarray(parameters["intercept"], dtype=float)
+    for method, weight in zip(parameters["methods"], parameters["weights"], strict=True):
+        knots = parameters["knots"][method]
+        u = np.asarray(scores[method], dtype=float)
+        z = z + weight * np.interp(u, knots["x"], knots["y"], left=0.0, right=1.0)
+    return 1.0 - 1.0 / (1.0 + np.exp(-z))
+
+
+def _tier_from_dict(data: dict[str, Any] | None) -> TierChoice | None:
+    """Rebuild one tier entry read from JSON."""
+    if data is None:
+        return None
+    return TierChoice(
+        method=data["method"],
+        cost=float(data["cost"]),
+        auroc=float(data["auroc"]),
+        probability=bool(data.get("probability", False)),
+        calibration=Calibration(**data.get("calibration", {})),
+    )
+
+
 def confidence(profile: Profile, uncertainty: ArrayLike) -> np.ndarray:
     """Turn the chosen method's raw uncertainty into a confidence in [0, 1].
 
@@ -220,6 +354,7 @@ def confidence(profile: Profile, uncertainty: ArrayLike) -> np.ndarray:
     Args:
         profile: Profile of the model that produced the answer.
         uncertainty: Raw uncertainty (higher = more uncertain), one value or an array.
+            For a stack profile: the output of ``stack_uncertainty``.
 
     Returns:
         Confidence that the answer is correct, same shape as ``uncertainty``.

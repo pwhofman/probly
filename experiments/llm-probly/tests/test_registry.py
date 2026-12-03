@@ -11,6 +11,7 @@ from common.registry import (
     MethodSpec,
     candidates,
     check_registry,
+    combined_cost,
     family_of,
     get,
     load_plugin,
@@ -229,3 +230,32 @@ def test_runnable_with_token_logprobs_but_no_top_k():
     names = {spec.name for spec in runnable(signals)}
     assert {"msp", "semantic_entropy", "cocoa_msp"} <= names
     assert not names & {"p_true_zeroshot", "p_true_brainstorm", "cocoa_p_true", "mean_token_entropy"}
+
+
+def test_combined_cost_counts_samples_and_nli_once():
+    agreement = [
+        "semantic_entropy",
+        "num_semantic_sets",
+        "eig_val_laplacian",
+        "deg_mat",
+        "eccentricity",
+        "largest_cluster_share",
+        "greedy_cluster_share",
+    ]
+    assert combined_cost(agreement).total == 12  # not 7 x 12 = 84
+
+
+def test_combined_cost_adds_extra_calls():
+    # p_true_empirical's 10 judgments are new calls, not the cached samples of SE.
+    assert combined_cost(["semantic_entropy", "p_true_empirical"]).total == 12 + 10
+    assert combined_cost(["msp", "p_true_zeroshot"]).total == 2
+
+
+def test_combined_cost_of_one_method_is_its_cost():
+    for name, spec in REGISTRY.items():
+        assert combined_cost([name]).total == spec.cost, name
+
+
+def test_combined_cost_of_nothing_raises():
+    with pytest.raises(ValueError, match="at least one method"):
+        combined_cost([])

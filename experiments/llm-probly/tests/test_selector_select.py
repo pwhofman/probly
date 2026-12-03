@@ -13,6 +13,7 @@ import pytest
 from selector import select as select_module
 from selector.profile import load_profile, save_profile
 from selector.select import (
+    NoMethodBeatsRandomError,
     Selection,
     build_profile,
     explain,
@@ -225,3 +226,66 @@ def test_main_with_save_calibrates_and_writes_the_profile(
     assert f"saved {tmp_path / 'm.json'}" in out
     assert len(saved) == 1
     assert saved[0].model == "m"
+
+
+def test_cost_mode_ignore_chooses_the_best() -> None:
+    selection = select_method(make_table(), REGISTRY, n_boot=200, cost_mode="ignore")
+    assert selection.chosen == selection.best
+    assert "cost is ignored" in selection.reason
+
+
+def test_cost_mode_budget_needs_max_cost() -> None:
+    with pytest.raises(ValueError, match="needs max_cost"):
+        select_method(make_table(), REGISTRY, n_boot=50, cost_mode="budget")
+    selection = select_method(make_table(), REGISTRY, n_boot=200, cost_mode="budget", max_cost=5)
+    assert selection.chosen == "strong_cheap"
+    assert "budget" in selection.excluded["strong_costly"]
+
+
+def test_unknown_cost_mode_raises() -> None:
+    with pytest.raises(ValueError, match="cost_mode must be one of"):
+        select_method(make_table(), REGISTRY, n_boot=50, cost_mode="cheap")
+
+
+def test_quality_guard_keeps_a_random_cheap_method_from_being_chosen() -> None:
+    # 40 questions: the random method's interval is wide enough to count as tied with the good one.
+    n = 40
+    rng = np.random.default_rng(6)
+    correct = np.arange(n) < n // 2
+    scores = {"good": (~correct).astype(float) + rng.normal(0, 0.8, n), "noise": rng.normal(0, 1, n)}
+    table = ScoreTable(
+        model="m",
+        run="triviaqa_40",
+        scores=pd.DataFrame(scores),
+        correct=pd.Series(correct, name="correct"),
+        info=pd.DataFrame({"probability": [False, False]}, index=pd.Index(list(scores))),
+    )
+    registry = {
+        "good": {"family": "baseline", "access": "logprobs", "cost": 10.0},
+        "noise": {"family": "baseline", "access": "logprobs", "cost": 1.0},
+    }
+    without_guard = select_method(table, registry, n_boot=200, min_auroc_low=0.0)
+    assert without_guard.chosen == "noise"  # tied and cheaper: the problem the guard fixes
+    with_guard = select_method(table, registry, n_boot=200)
+    assert with_guard.chosen == "good"
+    assert with_guard.below_guard == ["noise"]
+
+
+def test_no_method_above_the_guard_raises() -> None:
+    with pytest.raises(ValueError, match="better than random"):
+        select_method(make_table(), REGISTRY, access="text_only", n_boot=50, min_auroc_low=0.99)
+
+
+def test_no_method_above_the_guard_raises_its_own_error() -> None:
+    with pytest.raises(NoMethodBeatsRandomError):
+        select_method(make_table(), REGISTRY, n_boot=50, min_auroc_low=0.99)
+
+
+def test_main_prints_no_pick_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two models, both without a method above the guard: two lines, no traceback.
+    run_main(monkeypatch, tmp_path, "--models", "m,m2", "--min-auroc-low", "0.99")
+    out = capsys.readouterr().out
+    assert "m: no pick, no method is better than random" in out
+    assert "m2: no pick, no method is better than random" in out

@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 from common.capabilities import Cost, Signal, signals_for
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from types import ModuleType
 
 Family = Literal["agreement", "self_eval", "baseline", "hybrid"]
@@ -428,6 +428,36 @@ def runnable(
         if spec.requires <= signals and spec.cost <= max_cost and (family is None or spec.family == family)
     ]
     return sorted(found, key=lambda spec: (spec.cost, spec.name))
+
+
+def combined_cost(names: Iterable[str]) -> Cost:
+    """Cost of running several methods on the same question, shared work counted once.
+
+    The greedy answer, the cached samples and the NLI pass are shared by every method
+    that needs them, so they count once (the maximum). Extra model calls are separate
+    prompts and add up. So semantic entropy plus all graph measures costs 12, not 60.
+
+    Args:
+        names: Registered method names, e.g. the members of a stack.
+
+    Returns:
+        The combined cost; ``.total`` is the number to compare with a budget.
+
+    Raises:
+        ValueError: If ``names`` is empty or a method has no ``cost_parts``.
+    """
+    specs = [get(name) for name in names]
+    missing = [spec.name for spec in specs if spec.cost_parts is None]
+    if not specs or missing:
+        msg = f"combined_cost needs at least one method with cost_parts; missing: {missing}"
+        raise ValueError(msg)
+    parts = [spec.cost_parts for spec in specs if spec.cost_parts is not None]
+    return Cost(
+        greedy=max(p.greedy for p in parts),
+        samples=max(p.samples for p in parts),
+        nli=max(p.nli for p in parts),
+        extra_calls=sum(p.extra_calls for p in parts),
+    )
 
 
 def plugin_names() -> list[str]:
