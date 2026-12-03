@@ -214,10 +214,10 @@ def test_het_vbll_layer_rejects_invalid_parameterization() -> None:
         HetVBLLLayer(8, 3, parameterization="lowrank")
 
 
-def test_vbll_warns_without_linear_layer() -> None:
+def test_vbll_raises_without_linear_layer() -> None:
     model = nn.Sequential(nn.ReLU(), nn.Flatten())
 
-    with pytest.warns(UserWarning, match="no linear layer"):
+    with pytest.raises(ValueError, match="no linear layer"):
         vbll(model)
 
 

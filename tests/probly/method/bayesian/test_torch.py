@@ -99,6 +99,10 @@ class TestNetworkArchitectures:
         assert isinstance(model, type(torch_custom_model))
         assert not isinstance(model, nn.Sequential)
 
+    def test_model_without_linear_or_convolutional_layers_raises(self) -> None:
+        with pytest.raises(ValueError, match="bayesian found no layer"):
+            bayesian(nn.Sequential(nn.ReLU(), nn.Flatten()))
+
 
 class TestCollectKLDivergence:
     """Test class for the KL divergence collector."""

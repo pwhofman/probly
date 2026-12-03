@@ -22,6 +22,25 @@ def is_first_layer(state: t.State) -> bool:
     return state[LAYER_COUNT] == 0
 
 
+MODIFIED = t.GlobalVariable[bool](
+    "MODIFIED",
+    "Whether a custom traverser has modified a layer.",
+    default=False,
+)
+
+
+def _mark_modified[T](traverser: t.Traverser[T]) -> t.Traverser[T]:
+    """Wrap a traverser such that it sets ``MODIFIED`` when it returns a different object than it visited."""
+
+    def _traverser(obj: T, state: t.State[T], traverse: t.TraverserCallback[T]) -> t.TraverserResult[T]:
+        new_obj, state = traverser(obj, state, traverse)
+        if new_obj is not obj:
+            state[MODIFIED] = True
+        return new_obj, state
+
+    return _traverser
+
+
 layer_count_traverser = t.singledispatch_traverser[object](name="layer_count_traverser")
 
 nn_traverser = t.flexdispatch_traverser[object](name="nn_traverser")
@@ -37,6 +56,9 @@ def compose(
     This function creates a sequential traverser that combines neural network traversal,
     a custom traverser, and layer counting capabilities in a specific order.
 
+    ``MODIFIED`` is set when the custom traversers return a different object than they visited. A custom
+    traverser that modifies an object in place has to set ``MODIFIED`` itself.
+
     Args:
         traversers: Custom traverser functions to be composed (sequentially) with the NN traverser.
         nn_traverser: The neural network traverser to use. Defaults to the module's
@@ -47,4 +69,4 @@ def compose(
         A composed sequential traverser that applies NN traversal, custom traversal, and layer counting in sequence.
 
     """
-    return t.sequential(nn_traverser, *traversers, layer_count_traverser, name=name)
+    return t.sequential(nn_traverser, _mark_modified(t.sequential(*traversers)), layer_count_traverser, name=name)
