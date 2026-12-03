@@ -15,6 +15,7 @@ from common.registry import (
     get,
     load_plugin,
     plugin_names,
+    runnable,
 )
 import pytest
 
@@ -215,3 +216,16 @@ def test_spec_rejects_cost_parts_that_do_not_add_up():
 
 def test_to_dict_lists_requires_as_strings():
     assert get("msp").to_dict()["requires"] == ["text", "token_logprobs"]
+
+
+@pytest.mark.parametrize("access", ACCESS_LEVELS)
+def test_runnable_with_a_level_bundle_equals_candidates(access):
+    assert runnable(signals_for(access)) == candidates(access=access)
+
+
+def test_runnable_with_token_logprobs_but_no_top_k():
+    # An API with logprobs of the generated tokens only: no p(True), but msp and SE run.
+    signals = frozenset({Signal.TEXT, Signal.SAMPLE_TEXT, Signal.CHAT, Signal.TOKEN_LOGPROBS})
+    names = {spec.name for spec in runnable(signals)}
+    assert {"msp", "semantic_entropy", "cocoa_msp"} <= names
+    assert not names & {"p_true_zeroshot", "p_true_brainstorm", "cocoa_p_true", "mean_token_entropy"}

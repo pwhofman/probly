@@ -25,6 +25,7 @@ import importlib
 import json
 import sys
 
+from common.capabilities import Signal
 from common.registry import ACCESS_LEVELS, FAMILIES, candidates
 
 # command -> module whose main() reads sys.argv; imported only when used, because
@@ -46,13 +47,15 @@ def methods_command(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps([spec.to_dict() for spec in specs], indent=2))
         return
-    header = f"{'method':<28}{'family':<11}{'access':<11}{'cost':>6}  {'model':<6}{'nli':<5}note"
+    header = f"{'method':<28}{'family':<11}{'access':<11}{'cost':>6}  {'model':<6}{'nli':<5}{'requires':<28}note"
     print(header)
     print("-" * len(header))
     for spec in specs:
         model = "yes" if spec.needs_model else ""
         nli = "yes" if spec.uses_nli else ""
-        print(f"{spec.name:<28}{spec.family:<11}{spec.access:<11}{spec.cost:>6g}  {model:<6}{nli:<5}{spec.note}")
+        needs = "+".join(sorted(signal.value for signal in spec.requires - {Signal.TEXT})) or "-"
+        row = f"{spec.name:<28}{spec.family:<11}{spec.access:<11}{spec.cost:>6g}  {model:<6}{nli:<5}"
+        print(f"{row}{needs:<28}{spec.note}")
 
 
 def build_parser() -> argparse.ArgumentParser:

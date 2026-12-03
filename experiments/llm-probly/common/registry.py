@@ -404,6 +404,32 @@ def candidates(
     return sorted(found, key=lambda spec: (spec.cost, spec.name))
 
 
+def runnable(
+    signals: frozenset[Signal],
+    max_cost: float = float("inf"),
+    family: str | None = None,
+) -> list[MethodSpec]:
+    """Methods whose required signals are all provided, cheapest first.
+
+    ``candidates`` filters by a named access level; this filters by any set of
+    signals, e.g. an API that returns token logprobs but no top-k alternatives.
+
+    Args:
+        signals: Signals the model backend provides.
+        max_cost: Highest allowed cost per question (generation passes).
+        family: Only methods of this family, if given.
+
+    Returns:
+        The matching specs, sorted by cost and then by name.
+    """
+    found = [
+        spec
+        for spec in REGISTRY.values()
+        if spec.requires <= signals and spec.cost <= max_cost and (family is None or spec.family == family)
+    ]
+    return sorted(found, key=lambda spec: (spec.cost, spec.name))
+
+
 def plugin_names() -> list[str]:
     """File names (without ``.py``) of all plugins in ``methods/``, helpers excluded."""
     return sorted(path.stem for path in METHODS_DIR.glob("*.py") if not path.name.startswith("_"))
