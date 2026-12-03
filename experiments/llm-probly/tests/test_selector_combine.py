@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from selector import combine as combine_module
 from selector.combine import (
+    QuantileNormalizer,
     compare_stack,
     cross_validated_comparison,
     fit_stack,
@@ -97,3 +98,26 @@ def test_main_prints_stack_versus_best_and_the_weights(
     assert "view_" in row  # the best single method is one of the two informative views
     assert any(line.startswith("Stack weights") for line in lines)
     assert any("view_a" in line and "view_b" in line for line in lines[-2:])
+
+
+def test_quantile_normalizer_maps_to_the_empirical_cdf() -> None:
+    fitted = QuantileNormalizer().fit(np.array([[1.0], [2.0], [2.0], [4.0]]))
+    out = fitted.transform(np.array([[0.0], [1.0], [2.0], [3.0], [4.0], [100.0]]))[:, 0]
+    # 1 of 4 values <= 1, 3 of 4 <= 2, all <= 4; linear in between, clipped outside.
+    assert out.tolist() == pytest.approx([0.0, 0.25, 0.75, 0.875, 1.0, 1.0])
+
+
+def test_quantile_normalizer_keeps_the_ranking_of_an_unbounded_score() -> None:
+    rng = np.random.default_rng(0)
+    correct = rng.random(200) < 0.5
+    msp_like = np.where(correct, rng.exponential(2.0, 200), rng.exponential(20.0, 200))  # long tail
+    normalized = QuantileNormalizer().fit(msp_like[:, None]).transform(msp_like[:, None])[:, 0]
+    assert normalized.min() > 0
+    assert normalized.max() == 1.0
+    assert auroc(normalized, correct) == pytest.approx(auroc(msp_like, correct))
+
+
+def test_quantile_normalizer_sends_a_score_above_the_fitted_range_to_one() -> None:
+    # A failed question raised above every real score (ranking_uncertainty) becomes 1, "most uncertain".
+    fitted = QuantileNormalizer().fit(np.array([[0.2, 3.0], [0.5, 7.0], [0.9, 12.0]]))
+    assert fitted.transform(np.array([[0.95, 12.5]])).tolist() == [[1.0, 1.0]]

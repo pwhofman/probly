@@ -131,7 +131,7 @@ def test_main_prints_a_summary_of_the_profile(
     monkeypatch.setattr(sys, "argv", ["profile", str(path)])
     profile_module.main()
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "m (org/m), schema v1"
+    assert lines[0] == "m (org/m), schema v2"
     assert "p_true_zeroshot (self_eval, logprobs, cost 2)" in lines[1]
     assert "best AUROC" in lines[2]
     assert "0.800 [0.700, 0.900] on 100 calibration questions" in lines[3]

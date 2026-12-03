@@ -29,7 +29,7 @@ from common.evaluate import auroc
 import numpy as np
 
 from selector.rank import DEFAULT_N_BOOT
-from selector.select import DEFAULT_REGISTRY, paired_differences, select_method
+from selector.select import DEFAULT_REGISTRY, NoMethodBeatsRandomError, paired_differences, select_method
 from selector.split import DEFAULT_CALIBRATION_SIZE, DEFAULT_SEED, make_split, subset
 from selector.table import load_score_table
 
@@ -79,6 +79,9 @@ def evaluate_model(
 
     Returns:
         The model's held-out result.
+
+    Raises:
+        NoMethodBeatsRandomError: If no method passes the selector's quality guard.
     """
     table = load_score_table(model, dataset, n)
     split = make_split(table, calibration_size, seed)
@@ -162,7 +165,12 @@ def split_robustness(runs: dict[int, list[ModelResult]]) -> str:
         A Markdown section.
     """
     seeds = sorted(runs)
-    models = [r.model for r in runs[seeds[0]]]
+    # Only models with a pick on every split are compared (the others are printed as "no pick").
+    by_model = {s: {r.model: r for r in runs[s]} for s in seeds}
+    models = [r.model for r in runs[seeds[0]] if all(r.model in by_model[s] for s in seeds)]
+    if not models:
+        return "No model has a pick on every split, so there is no robustness section.\n"
+    runs = {s: [by_model[s][m] for m in models] for s in seeds}
     methods = sorted(
         set.intersection(*(set(common_methods(results)) for results in runs.values())),
         key=lambda m: -float(np.mean([np.mean([r.fixed_auroc[m] for r in runs[s]]) for s in seeds])),
@@ -220,13 +228,17 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None, help="also write the table to this Markdown file")
     args = parser.parse_args()
 
-    runs = {
-        seed: [
-            evaluate_model(m, args.dataset, args.n, args.calibration_size, args.n_boot, seed)
-            for m in args.models.split(",")
-        ]
-        for seed in range(args.seed, args.seed + args.splits)
-    }
+    runs: dict[int, list[ModelResult]] = {}
+    for seed in range(args.seed, args.seed + args.splits):
+        runs[seed] = []
+        for m in args.models.split(","):
+            try:
+                runs[seed].append(evaluate_model(m, args.dataset, args.n, args.calibration_size, args.n_boot, seed))
+            except NoMethodBeatsRandomError:
+                print(f"{m}: no pick, no method is better than random (split seed {seed})")
+    if not runs[args.seed]:
+        print("No model has a pick, so there is no report.")
+        return
     report = to_markdown(runs[args.seed], args.dataset, args.n, args.calibration_size)
     if args.splits > 1:
         report += "\n" + split_robustness(runs)

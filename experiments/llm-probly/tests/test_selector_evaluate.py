@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -11,6 +12,7 @@ import pandas as pd
 import pytest
 from selector import evaluate
 from selector.evaluate import ModelResult, common_methods, evaluate_model, split_robustness, to_markdown
+from selector.select import NoMethodBeatsRandomError
 from selector.table import ScoreTable
 
 if TYPE_CHECKING:
@@ -155,3 +157,39 @@ def test_main_with_several_splits_adds_the_robustness_section_and_writes_the_fil
     assert "## Over 2 random splits (seeds 0-1)" in out
     assert f"saved {out_file}" in out
     assert out_file.read_text().startswith("# Selector vs fixed methods")
+
+
+def test_main_skips_a_model_without_a_pick_and_reports_the_others(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # "weak": the selector finds no method better than random (as qwen0.5b on MMLU).
+    monkeypatch.setattr(evaluate, "load_score_table", lambda model, *_args: replace(make_table(), model=model))
+    real_select = evaluate.select_method
+
+    def select(table: ScoreTable, n_boot: int, seed: int) -> object:
+        if table.model == "weak":
+            msg = "weak: no method is better than random"
+            raise NoMethodBeatsRandomError(msg)
+        return real_select(table, n_boot=n_boot, seed=seed)
+
+    monkeypatch.setattr(evaluate, "select_method", select)
+    monkeypatch.setattr(sys, "argv", ["evaluate", "--models", "weak,m", "--n-boot", "50", "--splits", "2"])
+    evaluate.main()
+    out = capsys.readouterr().out
+    assert "weak: no pick, no method is better than random (split seed 0)" in out
+    assert "| m | msp |" in out
+    assert "## Over 2 random splits" in out
+
+
+def test_main_without_any_pick_prints_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_pick(*_args: object, **_kwargs: object) -> None:
+        msg = "m: no method is better than random"
+        raise NoMethodBeatsRandomError(msg)
+
+    monkeypatch.setattr(evaluate, "load_score_table", lambda *_args: make_table())
+    monkeypatch.setattr(evaluate, "select_method", no_pick)
+    monkeypatch.setattr(sys, "argv", ["evaluate", "--models", "m", "--n-boot", "50"])
+    evaluate.main()
+    assert capsys.readouterr().out.strip().endswith("No model has a pick, so there is no report.")

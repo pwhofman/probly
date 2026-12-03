@@ -1,4 +1,4 @@
-"""Run the whole benchmark chain for one config.
+"""Run the whole benchmark chain for one config (one run, or every run of a sweep).
 
 Run from ``experiments/llm-probly``::
 
@@ -14,6 +14,11 @@ Steps, in order. Each step is skipped if its output file already exists
    so a second run does no NLI work; changed answers or another NLI setup are recomputed.
 4. evaluate  -> AUROC, AURC, bootstrap interval per method (common/summary.py)
 5. table     -> results/<model>/<dataset>/summary.md (with family, access and cost from the registry)
+
+A config with value lists describes several runs (``common/config.py``); they run one after the
+other and share the caches they have in common. Before any work the runner prints a time estimate
+(``common/estimate.py``) and stops if it is above ``max_hours`` or the sweep has more than
+``max_runs`` runs; ``--no-limit`` starts anyway. ``python -m cli plan`` shows the same without running.
 
 ``--semantic-backend embedding`` runs the NLI-based methods (``uses_nli`` in the registry)
 with sentence embeddings instead of NLI: it sets ``backend="embedding"`` in the NLI settings, so the
@@ -33,11 +38,12 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-from common.data import DATASETS, cache_path, load_jsonl
+from common.config import expand, read_config, run_name as config_run_name
+from common.data import cache_path, load_jsonl
+from common.estimate import check_limit, estimate_runs, format_seconds
 from common.io import RESULTS_ROOT, save_scores
 from common.nli_matrix import (
     BACKENDS,
-    DEFAULT_NLI_MODEL,
     count_cached_questions,
     nli_cache_path,
     set_nli_cache_file,
@@ -46,13 +52,11 @@ from common.nli_matrix import (
 from common.registry import REGISTRY, MethodSpec, check_registry, score_function
 from common.summary import summary_table, to_markdown
 import pandas as pd
-import yaml
 
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
 ROOT = Path(__file__).resolve().parent.parent  # experiments/llm-probly
-PRECISIONS = ("float32", "float16", "bfloat16")  # same choices as scripts/generate.py
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -63,11 +67,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--skip-model-methods", action="store_true", help="skip methods with needs_model=True in the registry"
     )
     parser.add_argument("--force", action="store_true", help="recompute method results even if they exist")
+    parser.add_argument("--max-hours", type=float, help="estimated-time limit (overrides max_hours)")
+    parser.add_argument("--max-runs", type=int, help="run-count limit (overrides max_runs)")
+    parser.add_argument("--no-limit", action="store_true", help="start even if the estimate is over a limit or unknown")
     parser.add_argument(
         "--semantic-backend",
         choices=BACKENDS,
-        default="nli",
-        help="how the semantic methods compare answers; 'embedding' writes to <run>_embedding/",
+        help="how the semantic methods compare answers (overrides the config's semantic_backend); "
+        "'embedding' writes to <run>_embedding/",
     )
 
 
@@ -79,27 +86,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def load_config(path: str) -> dict:
-    """Read the YAML config and check that the required keys are there."""
-    config = yaml.safe_load(Path(path).read_text())
-    missing = [key for key in ("model", "dataset", "n") if key not in config]
-    if missing:
-        msg = f"{path}: missing keys {missing}"
+    """Read a config that describes one run, with defaults for every optional key (``common/config.py``).
+
+    Raises:
+        ValueError: If the config describes more than one run (a sweep), or a key is wrong.
+    """
+    runs = expand(read_config(path))
+    if len(runs) > 1:
+        msg = f"{path} describes {len(runs)} runs; load_config reads one run (load_runs expands a sweep)"
         raise ValueError(msg)
-    if config["dataset"] not in DATASETS:  # the datasets registered in common/data.py
-        msg = f"unknown dataset {config['dataset']!r}; known: {sorted(DATASETS)}"
-        raise ValueError(msg)
-    config.setdefault("precision", "float32")
-    if config["precision"] not in PRECISIONS:
-        msg = f"precision must be one of {PRECISIONS}, got {config['precision']!r}"
-        raise ValueError(msg)
-    config.setdefault("device", "cpu")
-    config.setdefault("methods", "all")
-    config.setdefault("nli_model", DEFAULT_NLI_MODEL)
-    config.setdefault("nli_use_question", False)
-    if not isinstance(config["nli_use_question"], bool):
-        msg = f"nli_use_question must be true or false, got {config['nli_use_question']!r}"
-        raise TypeError(msg)
-    return config
+    return runs[0]
 
 
 def shown(path: Path) -> str:
@@ -264,30 +260,92 @@ def make_table(rows: list[dict], methods: dict[str, MethodSpec], run: str, preci
     print(table.to_string(index=False))
 
 
-def run(args: argparse.Namespace) -> None:
-    """Run all steps for one config."""
-    config = load_config(args.config)
-    run_name = f"{config['model']}/{config['dataset']}_{config['n']}"  # results/<run>/
-    backend = getattr(args, "semantic_backend", "nli")
-    if backend != "nli":
-        run_name += f"_{backend}"
+def load_runs(args: argparse.Namespace) -> list[tuple[dict, dict[str, MethodSpec]]]:
+    """Expand the config into its runs and choose each run's methods.
+
+    ``--semantic-backend`` replaces the config's ``semantic_backend`` before the expansion.
+
+    Args:
+        args: The parsed options (``config``, ``methods``, ``skip_model_methods``, ``semantic_backend``).
+
+    Returns:
+        Pairs of (run config, methods of that run), in the order the runs are done.
+    """
+    raw = read_config(args.config)
+    if getattr(args, "semantic_backend", None):  # the command line wins over the config
+        raw["semantic_backend"] = args.semantic_backend
+    registry = find_methods()
+    runs = []
+    for config in expand(raw):
+        methods = choose_methods(registry, config, args)
+        if config["semantic_backend"] != "nli":  # only the methods that compare answers change with the backend
+            methods = {name: spec for name, spec in methods.items() if spec.uses_nli}
+        runs.append((config, methods))
+    return runs
+
+
+def limit_problem(runs: list[tuple[dict, dict[str, MethodSpec]]], args: argparse.Namespace) -> str | None:
+    """Print the time estimate of all runs and return why they must not start (None if they may).
+
+    The limits come from the config (``max_hours``, ``max_runs``); ``--max-hours`` and
+    ``--max-runs`` override them.
+
+    Args:
+        runs: The runs from :func:`load_runs`.
+        args: The parsed options.
+
+    Returns:
+        The broken limit, or None.
+    """
+    estimates = estimate_runs(runs, force=getattr(args, "force", False))
+    first = runs[0][0]
+    max_hours = getattr(args, "max_hours", None) or first["max_hours"]
+    max_runs = getattr(args, "max_runs", None) or first["max_runs"]
+    total = None if any(e.total is None for e in estimates) else sum(e.total or 0.0 for e in estimates)
+    print(f"estimate: {len(runs)} run(s), {format_seconds(total)} (limits: {max_hours:g} h, {max_runs} runs)")
+    for estimate in estimates:
+        if estimate.total is None:
+            print(f"   {estimate.run}: " + "; ".join(n for n in estimate.notes if "no timing" in n))
+    return check_limit(estimates, max_hours, max_runs)
+
+
+def run_one(config: dict, methods: dict[str, MethodSpec], args: argparse.Namespace) -> None:
+    """Run all steps for one run of the config."""
+    run_name = config_run_name(config)  # results/<run>/
     print(f"run: {run_name}")
 
     rows = prepare_data(config)
     precision = cache_precision(config)
-    nli = set_nli_settings(config["nli_model"], use_question=config["nli_use_question"], backend=backend)
+    nli = set_nli_settings(
+        config["nli_model"],
+        use_question=config["nli_use_question"],
+        backend=config["semantic_backend"],
+        threshold=config["embedding_threshold"],
+    )
     nli_file = nli_cache_path(cache_path(config["model"], config["n"], config["dataset"]), nli)
     cached = count_cached_questions(nli_file, nli, rows)
     print(f"NLI for the semantic methods: {nli.tag}, cache {shown(nli_file)} ({cached}/{len(rows)} questions cached)")
-    methods = choose_methods(find_methods(), config, args)
-    if backend != "nli":  # only the methods that compare answers change with the backend
-        methods = {name: spec for name, spec in methods.items() if spec.uses_nli}
     set_nli_cache_file(nli_file)
     try:
         run_methods(methods, rows, config, run_name, args.force)
     finally:
         set_nli_cache_file(None)
     make_table(rows, methods, run_name, precision)
+
+
+def run(args: argparse.Namespace) -> None:
+    """Run every run of the config, after checking the time and run limits."""
+    runs = load_runs(args)
+    problem = limit_problem(runs, args)
+    if problem and not getattr(args, "no_limit", False):
+        msg = (
+            f"not started: {problem}. Raise the limit in the config or with --max-hours/--max-runs, or pass --no-limit."
+        )
+        raise SystemExit(msg)
+    for i, (config, methods) in enumerate(runs, start=1):
+        if len(runs) > 1:
+            print(f"\n=== run {i}/{len(runs)} ===")
+        run_one(config, methods, args)
 
 
 def main() -> None:

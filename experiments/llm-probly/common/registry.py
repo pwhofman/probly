@@ -42,8 +42,10 @@ import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
+from common.capabilities import Cost, Signal, signals_for
+
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from types import ModuleType
 
 Family = Literal["agreement", "self_eval", "baseline", "hybrid"]
@@ -56,6 +58,14 @@ ACCESS_LEVELS: tuple[str, ...] = get_args(Access)
 GREEDY = 1  # one generation pass for the greedy answer
 SAMPLES = 10  # cached samples per question (scripts/generate.py)
 NLI = 1  # one NLI pass over the sample pairs (small model, but not free)
+# Signal sets that several methods share (see common/capabilities.py).
+_GREEDY_LOGPROBS = frozenset({Signal.TEXT, Signal.TOKEN_LOGPROBS})
+_SAMPLES = frozenset({Signal.TEXT, Signal.SAMPLE_TEXT})
+_SAMPLES_LOGPROBS = _SAMPLES | {Signal.TOKEN_LOGPROBS}
+_SAMPLES_TOP = _SAMPLES | {Signal.TOP_LOGPROBS}
+_CHAT = frozenset({Signal.TEXT, Signal.CHAT})
+# Cost of the agreement methods: greedy + 10 samples + one NLI pass = 12.
+_AGREEMENT = Cost(greedy=GREEDY, samples=SAMPLES, nli=NLI)
 
 METHODS_DIR = Path(__file__).resolve().parent.parent / "methods"
 
@@ -75,6 +85,9 @@ class MethodSpec:
             (ECE is computed only for these).
         opt_in: True if a run over ``all`` methods skips it; it runs only when named.
         note: One line on where the cost comes from.
+        requires: Signals the method reads; its access level must offer all of them.
+        cost_parts: ``cost`` split into greedy, samples, NLI and extra calls;
+            the parts must add up to ``cost``.
     """
 
     name: str
@@ -86,6 +99,8 @@ class MethodSpec:
     probability: bool = False
     opt_in: bool = False
     note: str = ""
+    requires: frozenset[Signal] = frozenset()
+    cost_parts: Cost | None = None
 
     def __post_init__(self) -> None:
         """Check the field values, so a typo fails when the module is imported."""
@@ -98,18 +113,42 @@ class MethodSpec:
         if not self.cost >= 0:
             msg = f"{self.name}: cost must be a number >= 0, got {self.cost}"
             raise ValueError(msg)
+        missing = self.requires - signals_for(self.access)
+        if missing:
+            names = sorted(signal.value for signal in missing)
+            msg = f"{self.name}: requires {names}, which access {self.access!r} does not offer"
+            raise ValueError(msg)
+        if self.cost_parts is not None and self.cost_parts.total != self.cost:
+            msg = f"{self.name}: cost_parts add up to {self.cost_parts.total}, but cost is {self.cost}"
+            raise ValueError(msg)
 
     def to_dict(self) -> dict[str, Any]:
         """Fields as a plain dict (for JSON, the profile and the report)."""
-        return asdict(self)
+        data = asdict(self)
+        data["requires"] = sorted(signal.value for signal in self.requires)
+        return data
 
 
 _SPECS = (
     # --- baselines: read the cached greedy answer only ---------------------------------------
-    MethodSpec("msp", "baseline", "logprobs", GREEDY, note="sum of greedy token log-probs"),
+    MethodSpec(
+        "msp",
+        "baseline",
+        "logprobs",
+        GREEDY,
+        note="sum of greedy token log-probs",
+        requires=_GREEDY_LOGPROBS,
+        cost_parts=Cost(),
+    ),
     # Perplexity = exp(-likelihood_mean) ranks the answers identically, so it is not a separate method.
     MethodSpec(
-        "likelihood_mean", "baseline", "logprobs", GREEDY, note="mean greedy token log-prob; = perplexity ranking"
+        "likelihood_mean",
+        "baseline",
+        "logprobs",
+        GREEDY,
+        note="mean greedy token log-prob; = perplexity ranking",
+        requires=_GREEDY_LOGPROBS,
+        cost_parts=Cost(),
     ),
     MethodSpec(
         "mean_token_entropy",
@@ -117,10 +156,28 @@ _SPECS = (
         "white_box",
         GREEDY,
         note="needs the full next-token distribution at every step",
+        requires=frozenset({Signal.TEXT, Signal.FULL_DISTRIBUTION}),
+        cost_parts=Cost(),
     ),
-    MethodSpec("dummy_random", "baseline", "text_only", GREEDY, note="random reference, no signal"),
+    MethodSpec(
+        "dummy_random",
+        "baseline",
+        "text_only",
+        GREEDY,
+        note="random reference, no signal",
+        requires=frozenset({Signal.TEXT}),
+        cost_parts=Cost(),
+    ),
     # --- agreement: compare the 10 cached samples ----------------------------------------------
-    MethodSpec("lexical_similarity", "agreement", "text_only", GREEDY + SAMPLES, note="Rouge-L between samples"),
+    MethodSpec(
+        "lexical_similarity",
+        "agreement",
+        "text_only",
+        GREEDY + SAMPLES,
+        note="Rouge-L between samples",
+        requires=_SAMPLES,
+        cost_parts=Cost(samples=SAMPLES),
+    ),
     MethodSpec(
         "discrete_semantic_entropy",
         "agreement",
@@ -128,6 +185,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="cluster sizes from NLI, no likelihoods",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "semantic_entropy",
@@ -136,6 +195,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="NLI clusters weighted by sample likelihoods",
+        requires=_SAMPLES_LOGPROBS,
+        cost_parts=_AGREEMENT,
     ),
     # Graph measures (LM-Polygraph / Lin et al. 2024): read the same NLI matrix as SE, so next to
     # SE they add no NLI pass; alone they cost the same as discrete SE.
@@ -146,6 +207,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="number of NLI clusters (the clusters of SE)",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "eig_val_laplacian",
@@ -154,6 +217,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="Laplacian eigenvalues of the NLI similarity graph",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "deg_mat",
@@ -162,6 +227,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="mean degree of the NLI similarity graph",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "eccentricity",
@@ -170,6 +237,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="spread of the samples in the graph's spectral embedding",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     # Decomposed SE (Hou et al. 2024): 3 clarifications + 3 x 5 answers + NLI over all of them.
     MethodSpec(
@@ -181,6 +250,8 @@ _SPECS = (
         uses_nli=True,
         opt_in=True,
         note="clarify the question 3x, answer each 5x; total = aleatoric + epistemic",
+        requires=_CHAT,
+        cost_parts=Cost(nli=NLI, extra_calls=3 + 3 * 5),
     ),
     # Cluster shares (for the selector): read the same NLI matrix as SE.
     MethodSpec(
@@ -190,6 +261,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="1 - share of the samples in the largest NLI cluster",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "greedy_cluster_share",
@@ -198,6 +271,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="1 - share of the samples with the same meaning as the greedy answer",
+        requires=_SAMPLES,
+        cost_parts=_AGREEMENT,
     ),
     # --- hybrid: confidence x consistency (CoCoA) -----------------------------------------
     # Both read the shared NLI matrix, so next to SE they add no NLI pass.
@@ -208,6 +283,8 @@ _SPECS = (
         GREEDY + SAMPLES + NLI,
         uses_nli=True,
         note="-log P(greedy) x (1 - mean NLI similarity of greedy to the samples)",
+        requires=_SAMPLES_LOGPROBS,
+        cost_parts=_AGREEMENT,
     ),
     MethodSpec(
         "cocoa_p_true",
@@ -217,6 +294,8 @@ _SPECS = (
         needs_model=True,
         uses_nli=True,
         note="(1 - p(True)) x (1 - mean NLI similarity of greedy to the samples)",
+        requires=_SAMPLES_TOP,
+        cost_parts=Cost(samples=SAMPLES, nli=NLI, extra_calls=1),
     ),
     # --- self-evaluation: ask the model about its own answer -----------------------------------
     MethodSpec(
@@ -227,6 +306,8 @@ _SPECS = (
         needs_model=True,
         probability=True,
         note="one scoring pass for P(A) vs P(B)",
+        requires=frozenset({Signal.TEXT, Signal.TOP_LOGPROBS}),
+        cost_parts=Cost(extra_calls=1),
     ),
     MethodSpec(
         "p_true_brainstorm",
@@ -236,7 +317,10 @@ _SPECS = (
         needs_model=True,
         probability=True,
         note="the cached samples go into the prompt, then one scoring pass",
+        requires=_SAMPLES_TOP,
+        cost_parts=Cost(samples=SAMPLES, extra_calls=1),
     ),
+    # The 10 judgments are new model calls, not the cached samples: extra_calls, not samples.
     MethodSpec(
         "p_true_empirical",
         "self_eval",
@@ -245,6 +329,8 @@ _SPECS = (
         needs_model=True,
         probability=True,
         note="10 sampled True/False judgments",
+        requires=_CHAT,
+        cost_parts=Cost(extra_calls=10),
     ),
     MethodSpec(
         "verbalized_2s",
@@ -254,6 +340,8 @@ _SPECS = (
         needs_model=True,
         probability=True,
         note="one short generation for the stated confidence",
+        requires=_CHAT,
+        cost_parts=Cost(extra_calls=1),
     ),
 )
 
@@ -314,6 +402,62 @@ def candidates(
         if spec.access in allowed and spec.cost <= max_cost and (family is None or spec.family == family)
     ]
     return sorted(found, key=lambda spec: (spec.cost, spec.name))
+
+
+def runnable(
+    signals: frozenset[Signal],
+    max_cost: float = float("inf"),
+    family: str | None = None,
+) -> list[MethodSpec]:
+    """Methods whose required signals are all provided, cheapest first.
+
+    ``candidates`` filters by a named access level; this filters by any set of
+    signals, e.g. an API that returns token logprobs but no top-k alternatives.
+
+    Args:
+        signals: Signals the model backend provides.
+        max_cost: Highest allowed cost per question (generation passes).
+        family: Only methods of this family, if given.
+
+    Returns:
+        The matching specs, sorted by cost and then by name.
+    """
+    found = [
+        spec
+        for spec in REGISTRY.values()
+        if spec.requires <= signals and spec.cost <= max_cost and (family is None or spec.family == family)
+    ]
+    return sorted(found, key=lambda spec: (spec.cost, spec.name))
+
+
+def combined_cost(names: Iterable[str]) -> Cost:
+    """Cost of running several methods on the same question, shared work counted once.
+
+    The greedy answer, the cached samples and the NLI pass are shared by every method
+    that needs them, so they count once (the maximum). Extra model calls are separate
+    prompts and add up. So semantic entropy plus all graph measures costs 12, not 60.
+
+    Args:
+        names: Registered method names, e.g. the members of a stack.
+
+    Returns:
+        The combined cost; ``.total`` is the number to compare with a budget.
+
+    Raises:
+        ValueError: If ``names`` is empty or a method has no ``cost_parts``.
+    """
+    specs = [get(name) for name in names]
+    missing = [spec.name for spec in specs if spec.cost_parts is None]
+    if not specs or missing:
+        msg = f"combined_cost needs at least one method with cost_parts; missing: {missing}"
+        raise ValueError(msg)
+    parts = [spec.cost_parts for spec in specs if spec.cost_parts is not None]
+    return Cost(
+        greedy=max(p.greedy for p in parts),
+        samples=max(p.samples for p in parts),
+        nli=max(p.nli for p in parts),
+        extra_calls=sum(p.extra_calls for p in parts),
+    )
 
 
 def plugin_names() -> list[str]:

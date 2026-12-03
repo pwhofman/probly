@@ -26,22 +26,31 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field, replace
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, get_args
 
 from common.evaluate import auroc
 from common.io import RESULTS_ROOT
-from common.registry import ACCESS_LEVELS, REGISTRY
+from common.registry import ACCESS_LEVELS, REGISTRY, combined_cost
 import numpy as np
+import pandas as pd
 
-from selector.calibrate import calibrate_profile
-from selector.profile import MethodChoice, Metrics, Profile, save_profile
+from selector.calibrate import calibrate_profile, calibrate_scores
+from selector.profile import (
+    BUDGET_TIERS,
+    STACK,
+    MethodChoice,
+    Metrics,
+    Profile,
+    TierChoice,
+    save_profile,
+    stack_uncertainty,
+)
 from selector.rank import DEFAULT_ALPHA, DEFAULT_N_BOOT, bootstrap_indices, rank_methods
 from selector.split import DEFAULT_CALIBRATION_SIZE, DEFAULT_SEED, Split, make_split, subset
 from selector.table import load_score_table
 
 if TYPE_CHECKING:
-    import pandas as pd
-
+    from selector.combine import StackReport
     from selector.table import ScoreTable
 
 # Family, access level and cost of every method come from the method registry (common/registry.py).
@@ -53,6 +62,26 @@ DEFAULT_REGISTRY: dict[str, dict] = {name: spec.to_dict() for name, spec in REGI
 # a failed question gets a placeholder score (uncertainty 1.0, see CONTRACT.md), not a real one.
 # Failing does not depend on correctness, so using all questions leaks no labels.
 DEFAULT_MAX_FAILED = 0.05
+
+# How cost enters the choice (see select_method):
+# aware: cheapest method tied with the best; budget: the same, only methods within max_cost;
+# ignore: the method with the highest calibration AUROC.
+CostMode = Literal["aware", "budget", "ignore"]
+COST_MODES: tuple[str, ...] = get_args(CostMode)
+
+# Quality guard: a method can only be chosen if the lower end of its AUROC interval is above
+# this value, i.e. it is better than random (dummy_random). Without it, the wide intervals of
+# 100 calibration questions let a weak cheap method count as tied with the best.
+DEFAULT_MIN_AUROC_LOW = 0.5
+
+
+class NoMethodBeatsRandomError(ValueError):
+    """No candidate passes the quality guard: no method is better than random for this model.
+
+    A ``ValueError``, so existing callers keep working; the CLIs catch it, print one line
+    and go on with the next model.
+    """
+
 
 ALLOWED_ACCESS = {level: set(ACCESS_LEVELS[: i + 1]) for i, level in enumerate(ACCESS_LEVELS)}
 
@@ -71,6 +100,9 @@ class Selection:
         ranking: Step 3's table for the candidates (AUROC, PRR and intervals).
         excluded: Methods that were not candidates, with the reason.
         reason: One sentence for the demo and the profile.
+        cost_mode: How cost entered the choice, one of ``COST_MODES``.
+        below_guard: Methods whose AUROC interval does not stay above ``min_auroc_low``;
+            they are ranked and compared but never chosen.
     """
 
     model: str
@@ -81,6 +113,8 @@ class Selection:
     ranking: pd.DataFrame
     excluded: dict[str, str] = field(default_factory=dict)
     reason: str = ""
+    cost_mode: str = "aware"
+    below_guard: list[str] = field(default_factory=list)
 
 
 def filter_candidates(
@@ -163,8 +197,15 @@ def select_method(
     n_boot: int = DEFAULT_N_BOOT,
     seed: int = DEFAULT_SEED,
     max_failed: float = DEFAULT_MAX_FAILED,
+    cost_mode: str = "aware",
+    min_auroc_low: float = DEFAULT_MIN_AUROC_LOW,
 ) -> Selection:
     """Choose the cheapest method that is statistically tied with the best one.
+
+    ``cost_mode`` changes the last step: ``aware`` (default) takes the cheapest of the
+    best and its ties; ``budget`` does the same but requires ``max_cost``; ``ignore``
+    takes the best. In every mode, only methods whose AUROC interval lies above
+    ``min_auroc_low`` can be chosen.
 
     Args:
         table: Scores and labels of the calibration part (steps 1 and 2).
@@ -175,13 +216,23 @@ def select_method(
         n_boot: Number of bootstrap resamples.
         seed: Random seed for the resamples.
         max_failed: Methods with a larger share of failed questions are excluded.
+        cost_mode: ``aware``, ``budget`` or ``ignore`` (see above).
+        min_auroc_low: Quality guard; a method is chosen only if its ``auroc_low`` is above it.
 
     Returns:
         The selection with its reason.
 
     Raises:
-        ValueError: If no method is left after filtering.
+        ValueError: If ``cost_mode`` is unknown, ``budget`` has no ``max_cost``, no method is
+            left after filtering, or no method passes the quality guard
+            (``NoMethodBeatsRandomError``, a ``ValueError``).
     """
+    if cost_mode not in COST_MODES:
+        msg = f"cost_mode must be one of {COST_MODES}, got {cost_mode!r}"
+        raise ValueError(msg)
+    if cost_mode == "budget" and max_cost is None:
+        msg = "cost_mode 'budget' needs max_cost"
+        raise ValueError(msg)
     registry = DEFAULT_REGISTRY if registry is None else registry
     candidates, excluded = filter_candidates(table.methods, registry, access, max_cost)
     if "failed_fraction" in table.info.columns:
@@ -199,9 +250,17 @@ def select_method(
     others = [m for m in ranking.index if m != best]
     differences = paired_differences(table, best, others, n_boot=n_boot, seed=seed)
     tied = [m for m in others if differences[m]["high"] >= 0]
+    below_guard = [str(m) for m in ranking.index if ranking.loc[m, "auroc_low"] <= min_auroc_low]
 
-    # Cheapest among the best and its ties; equal cost -> higher AUROC; equal AUROC -> name (stable).
-    pool = [best, *tied]
+    # Pool: the best and its ties that pass the quality guard ("ignore": the best only).
+    pool = [m for m in ([best] if cost_mode == "ignore" else [best, *tied]) if m not in below_guard]
+    if not pool:
+        msg = (
+            f"{table.model}: no method is better than random (AUROC interval above {min_auroc_low}); "
+            f"best is {best} with interval low {ranking.loc[best, 'auroc_low']:.3f}"
+        )
+        raise NoMethodBeatsRandomError(msg)
+    # Cheapest in the pool; equal cost -> higher AUROC; equal AUROC -> name (stable).
     chosen = min(pool, key=lambda m: (registry[m]["cost"], -ranking.loc[m, "auroc"], m))
 
     selection = Selection(
@@ -212,6 +271,8 @@ def select_method(
         differences=differences,
         ranking=ranking,
         excluded=excluded,
+        cost_mode=cost_mode,
+        below_guard=below_guard,
     )
     selection.reason = explain(selection, registry)
     return selection
@@ -221,6 +282,8 @@ def explain(selection: Selection, registry: dict[str, dict]) -> str:
     """One sentence on why the chosen method was selected."""
     chosen, best = selection.chosen, selection.best
     a = selection.ranking.loc[chosen, "auroc"]
+    if selection.cost_mode == "ignore":
+        return f"{chosen} has the highest AUROC ({a:.3f}); cost is ignored."
     if chosen == best:
         if not selection.tied:
             return f"{chosen} has the highest AUROC ({a:.3f}) and every other method is significantly worse."
@@ -233,7 +296,7 @@ def explain(selection: Selection, registry: dict[str, dict]) -> str:
     return (
         f"{chosen} (AUROC {a:.3f}) is not significantly worse than the best, {best} "
         f"(difference {d['diff']:+.3f}, 95 % interval [{d['low']:+.3f}, {d['high']:+.3f}]), "
-        f"and costs {ratio:g}x less."
+        f"and costs {ratio:.3g}x less."
     )
 
 
@@ -297,6 +360,187 @@ def build_profile(
     )
 
 
+def consider_stack(
+    selection: Selection,
+    calibration: ScoreTable,
+    held_out: ScoreTable,
+    max_cost: float | None = None,
+    n_boot: int = DEFAULT_N_BOOT,
+    seed: int = DEFAULT_SEED,
+) -> tuple[StackReport | None, str]:
+    """Decide whether the stack of all candidates replaces the chosen single method.
+
+    The stack is chosen only if its held-out AUROC improvement over the best single method
+    has a 95 % interval above 0, and its combined cost (shared samples and NLI counted once,
+    ``common.registry.combined_cost``) fits the budget.
+
+    The members are the candidates above the quality guard (``dummy_random`` and the
+    methods not better than random are left out), so the stack is cleaner and cheaper.
+
+    Args:
+        selection: The single-method selection on the calibration part.
+        calibration: The calibration part (the stack is fitted here).
+        held_out: The held-out part (the comparison is made here).
+        max_cost: Budget per question; ``None`` = no limit.
+        n_boot: Bootstrap resamples for the held-out interval.
+        seed: Random seed.
+
+    Returns:
+        The stack report if the stack is chosen, else ``None``; and one sentence on why.
+    """
+    from selector.combine import compare_stack  # noqa: PLC0415 - selector.combine imports this module
+
+    # Members: the candidates that pass the quality guard; dummy_random never adds signal.
+    members = [str(m) for m in selection.ranking.index if m not in selection.below_guard and m != "dummy_random"]
+    if len(members) < 2:
+        return None, "stack not considered: fewer than two candidate methods"
+    cost = combined_cost(members).total
+    if max_cost is not None and cost > max_cost:
+        return None, f"stack not considered: its cost {cost:g} is above the budget {max_cost:g}"
+    report = compare_stack(
+        replace(calibration, scores=calibration.scores[members]),
+        replace(held_out, scores=held_out.scores[members]),
+        n_boot=n_boot,
+        seed=seed,
+    )
+    d = report.held_out_difference
+    summary = (
+        f"stack of {len(members)} methods vs {report.best}: held-out AUROC "
+        f"{report.held_out_stack_auroc:.3f} vs {report.held_out_best_auroc:.3f} "
+        f"(difference {d['diff']:+.3f}, 95 % interval [{d['low']:+.3f}, {d['high']:+.3f}]), cost {cost:g}"
+    )
+    if d["low"] > 0:
+        return report, f"{summary}: significantly better, so the stack is chosen."
+    return None, f"{summary}: not significantly better, so {selection.chosen} stays."
+
+
+def build_stack_profile(
+    report: StackReport,
+    selection: Selection,
+    table: ScoreTable,
+    split: Split,
+    reason: str,
+    registry: dict[str, dict] | None = None,
+    dataset: str = "triviaqa",
+    model_id: str | None = None,
+    n_boot: int = DEFAULT_N_BOOT,
+) -> Profile:
+    """Profile for a chosen stack: the member scores combined by ``profile.stack_uncertainty``.
+
+    The stack's output ``1 - P(correct)`` is already a probability, so the profile has no
+    extra calibration map. Its calibration metrics are in-sample (the stack was fitted on
+    that part); the held-out metrics are the honest ones.
+
+    Args:
+        report: The stack report from ``consider_stack``.
+        selection: The single-method selection (for the candidate metrics).
+        table: The full table of the model (both parts).
+        split: The split the selection was made on.
+        reason: The sentence from ``consider_stack``.
+        registry: The registry the selection used.
+        dataset: Dataset name.
+        model_id: Hugging Face id of the model. Read from a member's result file when ``None``.
+        n_boot: Bootstrap resamples for the metric intervals.
+
+    Returns:
+        A profile ready for ``save_profile``.
+    """
+    registry = DEFAULT_REGISTRY if registry is None else registry
+    members = report.methods
+    metrics = {}
+    for part, ids in (("calibration", split.calibration), ("held_out", split.held_out)):
+        part_table = subset(table, ids)
+        u = stack_uncertainty(report.parameters, {m: part_table.scores[m].to_numpy(dtype=float) for m in members})
+        with_stack = replace(part_table, scores=pd.DataFrame({STACK: u}, index=part_table.scores.index))
+        metrics[part] = to_metrics(rank_methods(with_stack, n_boot=n_boot, seed=split.seed).loc[STACK])
+    if model_id is None:
+        result_file = RESULTS_ROOT / table.model / table.run / f"{members[0]}.json"
+        model_id = json.loads(result_file.read_text())["model"]
+    levels = [registry[m]["access"] for m in members]
+    return Profile(
+        model=table.model,
+        model_id=model_id,
+        dataset=dataset,
+        n_questions=len(table.correct),
+        split_seed=split.seed,
+        calibration_size=len(split.calibration),
+        method=MethodChoice(
+            name=STACK,
+            family="hybrid",
+            access=max(levels, key=ACCESS_LEVELS.index),
+            cost=float(combined_cost(members).total),
+            parameters=report.parameters,
+            probability=True,
+        ),
+        reason=reason,
+        calibration_metrics=metrics["calibration"],
+        held_out_metrics=metrics["held_out"],
+        candidates={str(m): to_metrics(row) for m, row in selection.ranking.iterrows()},
+    )
+
+
+def fill_tiers(
+    table: ScoreTable,
+    split: Split,
+    cost_mode: str = "aware",
+    min_auroc_low: float = DEFAULT_MIN_AUROC_LOW,
+    n_boot: int = DEFAULT_N_BOOT,
+) -> dict[str, dict[str, TierChoice | None]]:
+    """Run the selection for every access level and budget tier (profile schema 2).
+
+    Each choice is made on the calibration part, with the same rule as the main choice,
+    and gets its own calibration map, so the API can serve a lower budget or a weaker
+    access level from the profile alone. ``None`` marks a tier where no method fits.
+
+    Args:
+        table: The full table of the model (both parts).
+        split: The split to choose and calibrate on.
+        cost_mode: Cost mode; ``budget`` is used as ``aware`` in the unlimited tier.
+        min_auroc_low: Quality guard.
+        n_boot: Bootstrap resamples per selection.
+
+    Returns:
+        ``{access: {tier key: TierChoice or None}}`` for every access level and tier.
+    """
+    calibration, held_out = subset(table, split.calibration), subset(table, split.held_out)
+    tiers: dict[str, dict[str, TierChoice | None]] = {}
+    for access in ACCESS_LEVELS:
+        tiers[access] = {}
+        for key, budget in BUDGET_TIERS.items():
+            unlimited = budget == float("inf")
+            mode = "aware" if cost_mode == "budget" and unlimited else cost_mode
+            try:
+                selection = select_method(
+                    calibration,
+                    access=access,
+                    max_cost=None if unlimited else budget,
+                    n_boot=n_boot,
+                    seed=split.seed,
+                    cost_mode=mode,
+                    min_auroc_low=min_auroc_low,
+                )
+            except ValueError:
+                tiers[access][key] = None
+                continue
+            method = selection.chosen
+            probability = bool(table.info.loc[method, "probability"])
+            fitted, _ = calibrate_scores(
+                calibration.scores[method],
+                calibration.correct,
+                held_out.scores[method],
+                held_out.correct,
+                probability=probability,
+            )
+            tiers[access][key] = TierChoice(
+                method=method,
+                cost=float(DEFAULT_REGISTRY[method]["cost"]),
+                auroc=round(float(selection.ranking.loc[method, "auroc"]), 4),
+                probability=probability,
+                calibration=fitted,
+            )
+    return tiers
+
+
 def print_selection(selection: Selection, registry: dict[str, dict]) -> None:
     """Print the choice, the comparison with the best, and the exclusions."""
     print(f"\n{selection.model}: chosen {selection.chosen}")
@@ -309,6 +553,8 @@ def print_selection(selection: Selection, registry: dict[str, dict]) -> None:
             continue
         d = selection.differences[str(method)]
         tied = "yes" if method in selection.tied else "no"
+        if method in selection.below_guard:
+            tied += " (not better than random)"
         print(
             f"  {method:<27} {cost:>5g} {row.auroc:>6.3f}  {d['diff']:>+12.3f}  "
             f"[{d['low']:+.3f}, {d['high']:+.3f}]  {tied}"
@@ -326,22 +572,49 @@ def main() -> None:
     parser.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE)
     parser.add_argument("--access", default="white_box", choices=list(ALLOWED_ACCESS))
     parser.add_argument("--max-cost", type=float, default=None)
+    parser.add_argument("--cost-mode", default="aware", choices=COST_MODES)
+    parser.add_argument("--min-auroc-low", type=float, default=DEFAULT_MIN_AUROC_LOW)
     parser.add_argument("--n-boot", type=int, default=DEFAULT_N_BOOT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--save", action="store_true", help="write profiles/<model>.json")
+    parser.add_argument(
+        "--stack", action="store_true", help="also fit the stack; it replaces the choice if significantly better"
+    )
     args = parser.parse_args()
 
     for model in args.models.split(","):
         table = load_score_table(model, args.dataset, args.n)
         split = make_split(table, args.calibration_size, args.seed)
-        selection = select_method(
-            subset(table, split.calibration),
-            access=args.access,
-            max_cost=args.max_cost,
-            n_boot=args.n_boot,
-            seed=args.seed,
-        )
+        try:
+            selection = select_method(
+                subset(table, split.calibration),
+                access=args.access,
+                max_cost=args.max_cost,
+                n_boot=args.n_boot,
+                seed=args.seed,
+                cost_mode=args.cost_mode,
+                min_auroc_low=args.min_auroc_low,
+            )
+        except NoMethodBeatsRandomError:
+            print(f"{model}: no pick, no method is better than random\n")
+            continue
         print_selection(selection, DEFAULT_REGISTRY)
+        stack = None
+        if args.stack:
+            stack, stack_reason = consider_stack(
+                selection,
+                subset(table, split.calibration),
+                subset(table, split.held_out),
+                max_cost=args.max_cost,
+                n_boot=args.n_boot,
+                seed=args.seed,
+            )
+            print(f"  {stack_reason}")
+            if stack is not None and args.save:
+                profile = build_stack_profile(stack, selection, table, split, stack_reason, dataset=args.dataset)
+                profile = add_tiers(profile, table, split, args)
+                print(f"  saved {save_profile(profile)}")
+                continue
         if args.save:
             profile = build_profile(selection, table, split, dataset=args.dataset)
             u = table.scores[selection.chosen]
@@ -358,7 +631,17 @@ def main() -> None:
                 f"  calibration: {cal.type} (CV Brier platt {brier['platt']:.4f}, isotonic {brier['isotonic']:.4f}); "
                 f"held-out ECE before {before}, after {cal.ece_after:.3f}"
             )
+            profile = add_tiers(profile, table, split, args)
             print(f"  saved {save_profile(profile)}")
+
+
+def add_tiers(profile: Profile, table: ScoreTable, split: Split, args: argparse.Namespace) -> Profile:
+    """Fill the budget tiers and the selector settings of a profile, and print the tiers."""
+    tiers = fill_tiers(table, split, args.cost_mode, args.min_auroc_low, args.n_boot)
+    for access, by_budget in tiers.items():
+        row = ", ".join(f"{key}: {choice.method if choice else '-'}" for key, choice in by_budget.items())
+        print(f"  tiers {access:<10} {row}")
+    return replace(profile, tiers=tiers, cost_mode=args.cost_mode, min_auroc_low=args.min_auroc_low)
 
 
 if __name__ == "__main__":

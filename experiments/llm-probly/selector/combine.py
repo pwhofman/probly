@@ -3,7 +3,13 @@
 Each method looks at a different signal (token probabilities, self-evaluation,
 agreement between samples), so a combination might beat the best single method.
 The stack is a logistic regression that predicts "the answer is correct" from the
-standardized scores of all methods; its uncertainty is ``1 - P(correct)``.
+quantile-normalized scores of all methods; its uncertainty is ``1 - P(correct)``.
+
+Quantile normalization maps each method's score to its empirical CDF on the training
+questions (as ``lm_polygraph/normalizers/quantile.py``): a value in [0, 1], monotone, so a
+single method's AUROC does not change. Unlike standardization it does not depend on the
+scale, so the unbounded scores of ``msp`` and semantic entropy (and the raised scores of
+failed questions) cannot dominate the fit.
 
 It is always reported against the best single method, in two ways:
 
@@ -22,14 +28,14 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from common.evaluate import auroc
 import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 from selector.rank import DEFAULT_N_BOOT
 from selector.select import paired_differences
@@ -45,6 +51,35 @@ STACK = "stack"
 C_GRID = np.logspace(-3, 3, 13)
 
 
+class QuantileNormalizer(TransformerMixin, BaseEstimator):
+    """Map every column to its empirical CDF on the data it was fitted on.
+
+    For a column with fitted values ``v_1..v_n``, a score ``u`` becomes the share of the
+    ``v_i`` that are ``<= u``, linearly interpolated between the distinct values:
+    0 below the smallest, 1 at or above the largest. The knots (``knots_``) are what a
+    profile stores to apply the same map in the API.
+    """
+
+    def fit(self, x: np.ndarray, y: object = None) -> QuantileNormalizer:  # noqa: ARG002 - sklearn signature
+        """Store the knots ``(distinct values, CDF at each)`` of every column."""
+        columns = np.asarray(x, dtype=float).T
+        self.knots_ = []
+        for column in columns:
+            values, counts = np.unique(column, return_counts=True)
+            self.knots_.append((values, np.cumsum(counts) / len(column)))
+        return self
+
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        """Apply the fitted CDF of each column; the result lies in [0, 1]."""
+        columns = np.asarray(x, dtype=float).T
+        return np.column_stack(
+            [
+                np.interp(c, values, cdf, left=0.0, right=1.0)
+                for c, (values, cdf) in zip(columns, self.knots_, strict=True)
+            ]
+        )
+
+
 def fit_stack(table: ScoreTable, methods: list[str] | None = None, seed: int = DEFAULT_SEED) -> GridSearchCV:
     """Fit the stacking model on a table's scores and labels.
 
@@ -57,11 +92,11 @@ def fit_stack(table: ScoreTable, methods: list[str] | None = None, seed: int = D
         seed: Random seed of the inner cross-validation folds.
 
     Returns:
-        The fitted search; ``best_estimator_`` is the standardization + logistic regression pipeline.
+        The fitted search; ``best_estimator_`` is the quantile normalization + logistic regression pipeline.
     """
     methods = table.methods if methods is None else methods
     search = GridSearchCV(
-        make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000)),
+        make_pipeline(QuantileNormalizer(), LogisticRegression(max_iter=5000)),
         {"logisticregression__C": C_GRID},
         cv=StratifiedKFold(n_splits=DEFAULT_FOLDS, shuffle=True, random_state=seed),
         scoring="roc_auc",
@@ -76,9 +111,34 @@ def stack_uncertainty(model: GridSearchCV, table: ScoreTable, methods: list[str]
 
 
 def stack_weights(model: GridSearchCV, methods: list[str]) -> dict[str, float]:
-    """Weight of each standardized method score; negative = higher uncertainty means "more likely wrong"."""
+    """Weight of each normalized method score; negative = higher uncertainty means "more likely wrong"."""
     coefficients = model.best_estimator_[-1].coef_[0]
     return {method: float(w) for method, w in zip(methods, coefficients, strict=True)}
+
+
+def stack_parameters(model: GridSearchCV, methods: list[str]) -> dict[str, Any]:
+    """Everything needed to recompute the stack without sklearn, for the profile.
+
+    ``selector.profile.stack_uncertainty`` applies them: each member score goes through
+    its quantile knots, then ``P(correct) = sigmoid(intercept + sum(weight * normalized))``.
+
+    Args:
+        model: The fitted search from ``fit_stack``.
+        methods: The member methods, in the order they were fitted.
+
+    Returns:
+        ``methods``, ``weights``, ``intercept`` and per method ``knots`` (``x``, ``y``).
+    """
+    normalizer, regression = model.best_estimator_[0], model.best_estimator_[-1]
+    return {
+        "methods": list(methods),
+        "weights": [float(w) for w in regression.coef_[0]],
+        "intercept": float(regression.intercept_[0]),
+        "knots": {
+            method: {"x": values.tolist(), "y": cdf.tolist()}
+            for method, (values, cdf) in zip(methods, normalizer.knots_, strict=True)
+        },
+    }
 
 
 def cross_validated_comparison(
@@ -129,6 +189,7 @@ class StackReport:
         held_out_difference: ``diff``, ``low`` and ``high`` of AUROC(stack) - AUROC(best) on the
             held-out part, with a paired 95 % bootstrap interval.
         weights: Weight of each method in the stack fitted on the whole calibration part.
+        parameters: That stack as plain numbers (``stack_parameters``), for the profile.
     """
 
     model: str
@@ -140,6 +201,7 @@ class StackReport:
     held_out_stack_auroc: float
     held_out_difference: dict[str, float]
     weights: dict[str, float]
+    parameters: dict[str, Any]
 
 
 def compare_stack(
@@ -182,6 +244,7 @@ def compare_stack(
         held_out_stack_auroc=auroc(with_stack.scores[STACK].to_numpy(dtype=float), y_out),
         held_out_difference=difference,
         weights=stack_weights(model, methods),
+        parameters=stack_parameters(model, methods),
     )
 
 
@@ -212,7 +275,7 @@ def main() -> None:
             f"{report.cv_stack_auroc:>10.3f} {report.held_out_best_auroc:>8.3f} "
             f"{report.held_out_stack_auroc:>8.3f}   {d['diff']:+.3f} [{d['low']:+.3f}, {d['high']:+.3f}]"
         )
-    print("\nStack weights (standardized scores; the larger |w|, the more the stack relies on the method):")
+    print("\nStack weights (quantile-normalized scores; the larger |w|, the more the stack relies on the method):")
     for report in reports:
         top = sorted(report.weights.items(), key=lambda item: -abs(item[1]))
         print(f"  {report.model:<9} " + ", ".join(f"{m} {w:+.2f}" for m, w in top if abs(w) > 1e-3))
