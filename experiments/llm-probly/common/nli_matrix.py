@@ -151,6 +151,7 @@ def set_nli_settings(
     use_question: bool | None = None,
     backend: str | None = None,
     threshold: float | None = None,
+    embedding_model: str | None = None,
 ) -> NliSettings:
     """Change the NLI settings for this process (the runner calls this with the config values).
 
@@ -159,6 +160,7 @@ def set_nli_settings(
         use_question: Whether to put the question in front of each answer; None keeps the current value.
         backend: ``"nli"`` or ``"embedding"``; None keeps the current one.
         threshold: Cosine threshold of the embedding backend; None keeps the current one.
+        embedding_model: Any sentence-transformers model name of the embedding backend; None keeps the current one.
 
     Returns:
         The new settings.
@@ -171,10 +173,39 @@ def set_nli_settings(
         model=_settings.model if model is None else model,
         use_question=_settings.use_question if use_question is None else use_question,
         backend=_settings.backend if backend is None else backend,
-        embedding_model=_settings.embedding_model,
+        embedding_model=_settings.embedding_model if embedding_model is None else embedding_model,
         threshold=_settings.threshold if threshold is None else threshold,
     )
     return _settings
+
+
+def results_run_name(run: str, settings: NliSettings) -> str:
+    """Results folder of a run below ``results/``, keyed by the semantic setup.
+
+    Results of the semantic methods depend on the model that builds the semantic space, so two setups
+    must never share a folder (otherwise the second run skips the methods whose result file exists and
+    reports the first setup's numbers). The two setups that have results today keep their paths:
+
+    - NLI with the default model, answers only: ``<run>`` (e.g. ``qwen0.5b/triviaqa_200``);
+    - embeddings with the default model and threshold: ``<run>_embedding``;
+    - any other setup: ``<run>_<tag>``, e.g. ``qwen0.5b/triviaqa_200_deberta-base`` or
+      ``..._embedding-all-MiniLM-L6-v2@0.8``.
+
+    Underscores in the tag become ``-``, so the folder still splits as ``<dataset>_<n>_<suffix>``
+    (``scripts.diff_methods.parse_run``).
+
+    Args:
+        run: The run without the semantic setup, ``<model>/<dataset>_<n>``.
+        settings: The semantic setup of the run.
+
+    Returns:
+        The results folder name.
+    """
+    if settings.tag == NliSettings().tag:  # the tag holds exactly what changes the matrices
+        return run
+    if settings.tag == NliSettings(backend="embedding").tag:
+        return f"{run}_embedding"
+    return f"{run}_{settings.tag.replace('_', '-')}"
 
 
 _cache_file: Path | None = None
