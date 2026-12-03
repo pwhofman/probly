@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from probly.traverse_nn import nn_compose
-from pytraverse import CLONE, TRAVERSE_REVERSED, GlobalVariable, flexdispatch_traverser, traverse
+from pytraverse import CLONE, TRAVERSE_REVERSED, GlobalVariable, flexdispatch_traverser, traverse_with_state
 
 if TYPE_CHECKING:
     from flextype.isinstance import LazyType
@@ -37,5 +37,14 @@ def normal_inverse_gamma_head[T: Predictor](base: T) -> T:
 
     Returns:
         The transformed predictor.
+
+    Raises:
+        ValueError: If ``base`` has no linear layer to replace.
     """
-    return traverse(base, nn_compose(normal_inverse_gamma_head_traverser), init={TRAVERSE_REVERSED: True, CLONE: True})
+    transformed, state = traverse_with_state(
+        base, nn_compose(normal_inverse_gamma_head_traverser), init={TRAVERSE_REVERSED: True, CLONE: True}
+    )
+    if not state[REPLACED_LAST_LINEAR]:
+        msg = f"normal_inverse_gamma_head found no linear layer to replace in the base predictor of type {type(base)}."
+        raise ValueError(msg)
+    return transformed

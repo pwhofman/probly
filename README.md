@@ -10,7 +10,7 @@
 [![Python Versions](https://img.shields.io/pypi/pyversions/probly.svg)](https://pypi.org/project/probly)
 [![PyPI status](https://img.shields.io/pypi/status/probly.svg?color=blue)](https://pypi.org/project/probly)
 [![PePy](https://static.pepy.tech/badge/probly?style=flat-square)](https://pepy.tech/project/probly)
-[![License](https://img.shields.io/badge/License-MIT-brightgreen.svg)](https://opensource.org/licenses/MIT)
+[![License](https://img.shields.io/badge/License-Apache_2.0-brightgreen.svg)](https://opensource.org/licenses/Apache-2.0)
 
 [![Tests](https://github.com/pwhofman/probly/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pwhofman/probly/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/pwhofman/probly/branch/main/graph/badge.svg)](https://codecov.io/gh/pwhofman/probly)
@@ -376,7 +376,7 @@ New to `probly`? Start with the [user guide](https://pwhofman.github.io/probly/l
 Contributions are welcome - see [CONTRIBUTING.md](https://github.com/pwhofman/probly/blob/main/.github/CONTRIBUTING.md) for guidelines on adding methods, representations, or evaluation protocols.
 
 ## 📜 License
-This project is licensed under the [MIT License](https://github.com/pwhofman/probly/blob/main/LICENSE).
+This project is licensed under the [Apache License 2.0](https://github.com/pwhofman/probly/blob/main/LICENSE). Releases up to and including v0.9.1 were published under the MIT License; the MIT notice for that code is kept in [NOTICE](https://github.com/pwhofman/probly/blob/main/NOTICE).
 
 ---
 Built with ❤️ by the probly team.

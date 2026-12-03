@@ -39,3 +39,9 @@ def test_invalid_posterior_std_value(dummy_predictor: Predictor) -> None:
     )
     with pytest.raises(ValueError, match=msg):
         bayesian(dummy_predictor, posterior_std=posterior_std)
+
+
+def test_base_without_a_layer_to_modify_raises(dummy_predictor: Predictor) -> None:
+    """A base in which bayesian finds no layer to replace is rejected."""
+    with pytest.raises(ValueError, match="bayesian found no layer"):
+        bayesian(dummy_predictor)

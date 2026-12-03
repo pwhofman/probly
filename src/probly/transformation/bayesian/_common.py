@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from probly.predictor import RandomPredictor
 from probly.transformation.transformation import predictor_transformation
-from probly.traverse_nn import nn_compose
-from pytraverse import CLONE, GlobalVariable, flexdispatch_traverser, traverse, traverse_with_state
+from probly.traverse_nn import MODIFIED, nn_compose
+from pytraverse import CLONE, GlobalVariable, flexdispatch_traverser, traverse_with_state
 
 if TYPE_CHECKING:
     from flextype.isinstance import LazyType
@@ -74,6 +74,9 @@ def bayesian[**In, Out](
 
     Returns:
         The Bayesian predictor.
+
+    Raises:
+        ValueError: If ``posterior_std`` or ``prior_std`` is not positive, or ``base`` has no layer to replace.
     """
     if posterior_std <= 0:
         msg = (
@@ -84,7 +87,7 @@ def bayesian[**In, Out](
     if prior_std <= 0:
         msg = f"The prior standard deviation prior_std must be greater than 0, but got {prior_std} instead."
         raise ValueError(msg)
-    return traverse(
+    transformed, state = traverse_with_state(
         base,
         nn_compose(bayesian_traverser),
         init={
@@ -95,3 +98,7 @@ def bayesian[**In, Out](
             CLONE: True,
         },
     )
+    if not state[MODIFIED]:
+        msg = f"bayesian found no layer to replace in the base predictor of type {type(base)}."
+        raise ValueError(msg)
+    return transformed

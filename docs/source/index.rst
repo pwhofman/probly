@@ -67,7 +67,7 @@ Uncertainty Quantification for Machine Learning
 
    .. container:: probly-hero-meta
 
-      Python 3.12+ |middot| MIT license |middot| Published at NeurIPS 2026 (oral presentation)
+      Python 3.12+ |middot| Apache 2.0 license |middot| Published at NeurIPS 2026 (oral presentation)
 
    .. raw:: html
       :file: _includes/works_with.html
