@@ -151,6 +151,7 @@ def set_nli_settings(
     use_question: bool | None = None,
     backend: str | None = None,
     threshold: float | None = None,
+    embedding_model: str | None = None,
 ) -> NliSettings:
     """Change the NLI settings for this process (the runner calls this with the config values).
 
@@ -159,6 +160,7 @@ def set_nli_settings(
         use_question: Whether to put the question in front of each answer; None keeps the current value.
         backend: ``"nli"`` or ``"embedding"``; None keeps the current one.
         threshold: Cosine threshold of the embedding backend; None keeps the current one.
+        embedding_model: Any sentence-transformers model name of the embedding backend; None keeps the current one.
 
     Returns:
         The new settings.
@@ -171,10 +173,47 @@ def set_nli_settings(
         model=_settings.model if model is None else model,
         use_question=_settings.use_question if use_question is None else use_question,
         backend=_settings.backend if backend is None else backend,
-        embedding_model=_settings.embedding_model,
+        embedding_model=_settings.embedding_model if embedding_model is None else embedding_model,
         threshold=_settings.threshold if threshold is None else threshold,
     )
     return _settings
+
+
+def results_run_name(run: str, settings: NliSettings) -> str:
+    """Results folder of a run below ``results/``, keyed by the semantic setup.
+
+    Results of the semantic methods depend on the model that builds the semantic space, so two setups
+    must never share a folder (otherwise the second run skips the methods whose result file exists and
+    reports the first setup's numbers). The two setups that have results today keep their paths:
+
+    - NLI with the default model, answers only: ``<run>`` (e.g. ``qwen0.5b/triviaqa_200``);
+    - embeddings with the default model and threshold: ``<run>_embedding``;
+    - any other setup: ``<run>_<tag>``, e.g. ``qwen0.5b/triviaqa_200_deberta-base`` or
+      ``..._embedding-all-MiniLM-L6-v2@0.8``.
+
+    The suffix is the tag, but with the full Hugging Face id (``/`` becomes ``-``) for a model that
+    has no short name in ``NLI_MODELS`` and is not the default embedding model: ``org-a/nli-base`` and
+    ``org-b/nli-base`` share the tag ``nli-base`` but must not share a folder. Underscores become
+    ``-``, so the folder still splits as ``<dataset>_<n>_<suffix>`` (``scripts.diff_methods.parse_run``).
+
+    Args:
+        run: The run without the semantic setup, ``<model>/<dataset>_<n>``.
+        settings: The semantic setup of the run.
+
+    Returns:
+        The results folder name.
+    """
+    if settings.tag == NliSettings().tag:  # the tag holds exactly what changes the matrices
+        return run
+    if settings.tag == NliSettings(backend="embedding").tag:
+        return f"{run}_embedding"
+    suffix = settings.tag
+    if settings.backend == "embedding":
+        if settings.embedding_model != NliSettings().embedding_model:
+            suffix = suffix.replace(settings.embedding_model.split("/")[-1], settings.embedding_model, 1)
+    elif settings.hf_name not in NLI_MODELS.values():
+        suffix = suffix.replace(settings.hf_name.split("/")[-1], settings.hf_name, 1)
+    return f"{run}_{suffix.replace('/', '-').replace('_', '-')}"
 
 
 _cache_file: Path | None = None
