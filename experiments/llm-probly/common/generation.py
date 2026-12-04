@@ -21,8 +21,6 @@ from collections.abc import Iterable
 import copy
 from typing import TYPE_CHECKING
 
-import torch
-
 if TYPE_CHECKING:
     from transformers import GenerationConfig, PreTrainedModel, PreTrainedTokenizerBase
 
@@ -68,56 +66,27 @@ def generate_answers(
 
     Returns:
         One dict per answer with ``text``, ``token_logprobs``, ``token_entropies``,
-        ``ll_sum`` and ``ll_mean``. The token lists only cover the scored tokens
+        ``ll_sum`` and ``ll_mean``, plus the raw versions (``*_raw``, see
+        ``common.backends.hf``). The token lists only cover the scored tokens
         (those before the first stop token), so ``sum(token_logprobs) == ll_sum``.
         Entropies are in nats and computed from the same (processed) next-token
         distribution as the log probabilities.
     """
+    from common.backends.hf import run_generate  # noqa: PLC0415  (avoids a circular import)
+
     text = tok.apply_chat_template(
         [{"role": "user", "content": prompt}],
         tokenize=False,
         add_generation_prompt=True,
     )
+    # Cache v2 behaviour: special tokens are added again (no effect on Qwen). The backend in
+    # common/backends/hf.py does not do this (G3); new code should use it.
     inputs = tok([text], return_tensors="pt", padding=True).to(model.device)
 
     config = copy.copy(generation_config)
     config.do_sample = do_sample
     config.max_new_tokens = max_new_tokens
     config.num_return_sequences = num_return_sequences
-    config.return_dict_in_generate = True
-    config.output_scores = True
     if temperature is not None:
         config.temperature = temperature
-    if tok.pad_token_id is not None:
-        config.pad_token_id = tok.pad_token_id
-
-    with torch.inference_mode():
-        # ty reads PreTrainedModel.generate/compute_transition_scores as tensors (transformers' __getattr__).
-        out = model.generate(**inputs, generation_config=config)  # ty: ignore[call-non-callable]
-        logprobs = model.compute_transition_scores(  # ty: ignore[call-non-callable]
-            out.sequences, out.scores, normalize_logits=True
-        ).float()
-        # scores: one (num_return_sequences, vocab) tensor per generated step
-        step_logp = torch.stack([torch.log_softmax(s.float(), dim=-1) for s in out.scores], dim=1)
-        entropies = -(step_logp.exp() * step_logp.nan_to_num(neginf=0.0)).sum(dim=-1)
-
-    generated = out.sequences[:, inputs["input_ids"].shape[-1] :]
-    stops = torch.tensor(sorted(stop_token_ids(config, tok)), device=generated.device)
-    scored = torch.cumsum(torch.isin(generated, stops).long(), dim=-1) == 0
-    texts = tok.batch_decode(generated.tolist(), skip_special_tokens=True)
-
-    answers = []
-    for i, answer in enumerate(texts):
-        n = int(scored[i].sum())
-        lp = logprobs[i, :n].tolist()
-        ll_sum = float(sum(lp))
-        answers.append(
-            {
-                "text": answer.strip(),
-                "token_logprobs": lp,
-                "token_entropies": entropies[i, :n].tolist(),
-                "ll_sum": ll_sum,
-                "ll_mean": ll_sum / n if n > 0 else 0.0,
-            },
-        )
-    return answers
+    return [g.as_dict() for g in run_generate(model, tok, inputs, config)]
