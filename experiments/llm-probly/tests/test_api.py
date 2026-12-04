@@ -34,7 +34,16 @@ from methods import (
     mean_token_entropy as plugin_mean_token_entropy,
     msp as plugin_msp,
 )
-from selector.profile import PROFILES_ROOT, Calibration, Family, MethodChoice, Metrics, Profile, save_profile
+from selector.profile import (
+    PROFILES_ROOT,
+    Calibration,
+    Family,
+    MethodChoice,
+    Metrics,
+    Profile,
+    TierChoice,
+    save_profile,
+)
 
 MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
 QWEN_ID = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -100,7 +109,7 @@ def test_end_to_end_with_smollm() -> None:
     r = client.post("/uncertainty", json={"question": "What is the capital of France?", "model": "tiny"})
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"answer", "confidence", "method", "cost"}
+    assert {"answer", "confidence", "method", "cost", "uncertainty", "tier", "calibrated", "fallback"} <= set(body)
     assert isinstance(body["answer"], str)
     assert 0.0 <= body["confidence"] <= 1.0
     assert body["method"] == "likelihood_mean"
@@ -346,3 +355,71 @@ def test_generation_matches_the_benchmark_cache() -> None:
     assert gen.answer == row["greedy_answer"]
     assert likelihood_mean(gen) == pytest.approx(-row["greedy_ll_mean"], abs=1e-3)
     assert likelihood_sum(gen) == pytest.approx(-row["greedy_ll_sum"], abs=1e-2)
+
+
+PLATT = Calibration(type="platt", parameters={"a": 1.0, "b": -2.0})
+
+
+def tiered_profile() -> Profile:
+    """The main choice costs 2 (p_true_zeroshot); tiers for budget 1 and for text_only access."""
+    return make_profile(
+        method="p_true_zeroshot",
+        family="self_eval",
+        cost=2.0,
+        tiers={
+            "logprobs": {
+                "1": TierChoice(method="msp", cost=1.0, auroc=0.7, calibration=PLATT),
+                "2": TierChoice(method="p_true_zeroshot", cost=2.0, auroc=0.8, probability=True, calibration=PLATT),
+            },
+            "text_only": {
+                "2": None,
+                "11": TierChoice(method="lexical_similarity", cost=11.0, auroc=0.7, calibration=PLATT),
+            },
+        },
+    )
+
+
+def test_low_budget_uses_the_budget_tier_instead_of_422(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 1.5})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["method"], body["cost"], body["tier"]) == ("msp", 1.0, "1")
+    # msp of two tokens with p = 0.9, through the tier's own Platt map
+    u = -2 * math.log(0.9)
+    assert body["uncertainty"] == pytest.approx(u)
+    assert body["confidence"] == pytest.approx(1 / (1 + math.exp(1.0 * u - 2.0)))
+
+
+def test_budget_within_the_main_choice_keeps_it(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    monkeypatch.setitem(SCORERS, "p_true_zeroshot", lambda _: 0.3)
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 5, "access": "white_box"})
+    assert r.status_code == 200
+    assert (r.json()["method"], r.json()["tier"]) == ("p_true_zeroshot", None)
+
+
+def test_budget_below_every_tier_returns_422(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 0.5})
+    assert r.status_code == 422
+    assert "no tier fits" in r.json()["detail"]
+
+
+def test_text_only_access_uses_the_text_only_tier(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    # budget 2: the text_only tier is empty (nothing better than random fits)
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 2, "access": "text_only"})
+    assert r.status_code == 422
+    # no budget: lexical_similarity, which the API cannot compute yet (needs sampled answers)
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "access": "text_only"})
+    assert r.status_code == 501
+    assert "lexical_similarity" in r.json()["detail"]
+
+
+@pytest.mark.usefixtures("profiles")
+def test_unknown_access_level_is_rejected() -> None:
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "access": "black_box"})
+    assert r.status_code == 422

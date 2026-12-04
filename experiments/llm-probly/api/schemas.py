@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+Access = Literal["text_only", "logprobs", "white_box"]
 
 
 class UncertaintyRequest(BaseModel):
@@ -11,15 +15,19 @@ class UncertaintyRequest(BaseModel):
     Attributes:
         question: The question to answer.
         model: Short model name (e.g. ``qwen1.5b``, the file name in
-            ``profiles/``) or Hugging Face id. A profile must exist for it.
+            ``profiles/``) or Hugging Face id.
         budget: Optional maximum relative cost per question (1 = greedy
-            answer only, as in ``method.cost`` of the profile). The request
-            is rejected if the model's chosen method costs more.
+            answer only, as in ``method.cost`` of the profile). If the model's
+            chosen method costs more, the profile's budget tier is used instead.
+        access: Optional access level of the caller (``text_only``, ``logprobs``,
+            ``white_box``). If the chosen method needs more, the tier for this
+            access level is used instead. ``None`` = no restriction.
     """
 
     question: str = Field(min_length=1)
     model: str = Field(min_length=1)
     budget: float | None = Field(default=None, ge=0.0)
+    access: Access | None = None
 
 
 class UncertaintyResponse(BaseModel):
@@ -27,12 +35,24 @@ class UncertaintyResponse(BaseModel):
 
     Attributes:
         answer: The model's answer.
-        confidence: Calibrated confidence in [0, 1].
+        confidence: Confidence in [0, 1]; calibrated unless ``calibrated`` is false.
+            ``None`` if there is no calibration and the score is not a probability.
         method: Name of the uncertainty method that was used.
         cost: Relative cost per question of that method, generation included.
+        uncertainty: The method's raw uncertainty (higher = more uncertain).
+        tier: Budget tier key of the profile that was used (``"1"``, ``"2"``, ...,
+            ``"inf"``), or ``None`` for the profile's main choice.
+        calibrated: False if ``confidence`` does not come from a fitted calibration.
+        fallback: True if the model has no profile and the method was voted by others.
+        evidence: For a fallback: which profile chose which method (``"qwen0.5b: msp"``).
     """
 
     answer: str
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     method: str
     cost: float
+    uncertainty: float | None = None
+    tier: str | None = None
+    calibrated: bool = True
+    fallback: bool = False
+    evidence: list[str] = Field(default_factory=list)
