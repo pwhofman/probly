@@ -68,17 +68,17 @@ def likelihood_sum(gen: Generation) -> float:
     return -sum(gen.token_logprobs)
 
 
-def likelihood_mean(gen: Generation) -> float:
+def likelihood_mean(gen: Generation) -> float | None:
     """Uncertainty = minus the mean log likelihood (``methods/likelihood_mean.py``).
 
     Args:
         gen: The generation.
 
     Returns:
-        ``-mean(token_logprobs)``; 0.0 for an empty generation, as in the cache.
+        ``-mean(token_logprobs)``; None for an empty generation (as msp), so the API reports confidence 0.
     """
     n = len(gen.token_logprobs)
-    return -sum(gen.token_logprobs) / n if n else 0.0
+    return -sum(gen.token_logprobs) / n if n else None
 
 
 def msp(gen: Generation) -> float | None:

@@ -270,10 +270,10 @@ def test_scorers_on_known_values() -> None:
 
 
 def test_scorers_on_an_empty_generation() -> None:
-    """As in the plugins: no scored tokens gives None (likelihood_mean/sum keep their cache values)."""
+    """As in the plugins: no scored tokens gives None (likelihood_sum keeps its cache value)."""
     empty = Generation(answer="", token_logprobs=[], token_entropies=[])
     assert likelihood_sum(empty) == 0.0
-    assert likelihood_mean(empty) == 0.0
+    assert likelihood_mean(empty) is None
     assert msp(empty) is None
     assert mean_token_entropy(empty) is None
 
