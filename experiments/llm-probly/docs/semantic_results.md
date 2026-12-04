@@ -66,7 +66,7 @@ Embedding rows for MMLU and all result files: `results/<model>/<dataset>_<n>[_em
 1. The graph measures are as good as semantic entropy and need no likelihoods; EigVal is the best
    semantic score on TriviaQA-1000 for both models. With 200 questions the 95% interval is about ±0.05,
    so the differences between the semantic scores are not significant.
-2. The embedding backend is 26–33x cheaper than deberta-large. It matches NLI on the model its
+2. The embedding backend is 11–33x cheaper than deberta-large, depending on the machine. It matches NLI on the model its
    threshold was chosen on (0.5B, TriviaQA-200; the graph measures there are even 0.01–0.03 higher)
    and is up to 0.03 lower elsewhere, with one exception (eccentricity on 1.5B TriviaQA-1000, 0.014
    higher). NLI stays the default. The embedding graph measures read the cosine similarity since the
