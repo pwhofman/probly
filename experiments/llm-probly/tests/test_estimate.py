@@ -180,3 +180,18 @@ def test_cli_plan_shows_the_estimate_and_the_limit(tmp_path, capsys):
     path.write_text("model: [qwen0.5b, qwen1.5b]\ndataset: triviaqa\nn: 5\nmax_runs: 1\n")
     cli.main(["plan", "--config", str(path)])
     assert "cli run would stop: 2 runs, more than max_runs=1" in capsys.readouterr().out
+
+
+def test_nli_timing_is_found_under_the_cache_file_name(folders, monkeypatch):
+    from common import estimate  # noqa: PLC0415
+    from common.nli_matrix import NliSettings, nli_cache_path  # noqa: PLC0415
+
+    data_dir, _ = folders
+    (data_dir / "m").mkdir()
+    base = NliSettings(model="deberta-base")
+    path = nli_cache_path(data_dir / "m" / "triviaqa_5.jsonl", base)
+    assert path.name == "triviaqa_5.nli.npz"  # deberta-base keeps the old file name
+    path.write_bytes(b"")
+    monkeypatch.setattr(estimate, "cached_nli_seconds", lambda p: 0.25 if p == path else 0.0)
+    assert estimate.nli_rate(base, "m")[0] == 0.25
+    assert estimate.nli_rate(NliSettings(), "m")[0] is None

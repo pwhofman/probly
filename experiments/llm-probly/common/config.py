@@ -12,9 +12,11 @@ product), for example::
     semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 
 ``methods`` keeps its meaning: a list there selects methods for every run and
-is never expanded. A sweep whose runs would share a results folder (for example
-two ``nli_model`` values, until results are keyed by the semantic setup) is
-rejected. ``python -m cli plan --config <yaml>`` prints the runs a config
+is never expanded. Results folders are keyed by the semantic setup
+(``results_run_name``), so a sweep over ``nli_model`` or ``embedding_model``
+works; a sweep whose runs would still share a folder (for example two
+``embedding_threshold`` values with the NLI backend, which ignores the
+threshold) is rejected. ``python -m cli plan --config <yaml>`` prints the runs a config
 describes without running anything.
 """
 
@@ -27,7 +29,8 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from common.data import DATASETS
-from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
+from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL, NliSettings, results_run_name
+from probly.representer.embedder.huggingface import DEFAULT_EMBEDDING_MODEL
 from probly.representer.semantic_clustering.huggingface import DEFAULT_EMBEDDING_THRESHOLD
 
 if TYPE_CHECKING:
@@ -44,6 +47,7 @@ DEFAULTS: dict[str, Any] = {
     "semantic_backend": "nli",
     "nli_model": DEFAULT_NLI_MODEL,
     "nli_use_question": False,
+    "embedding_model": DEFAULT_EMBEDDING_MODEL,
     "embedding_threshold": DEFAULT_EMBEDDING_THRESHOLD,
     "max_hours": 2.0,
     "max_runs": 20,
@@ -157,6 +161,9 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
         if config[key] not in allowed:
             msg = f"{key} must be one of {allowed}, got {config[key]!r}"
             raise ValueError(msg)
+    if not isinstance(config["embedding_model"], str) or not config["embedding_model"]:
+        msg = f"embedding_model must be a model name, got {config['embedding_model']!r}"
+        raise TypeError(msg)
     if not isinstance(config["nli_use_question"], bool):
         msg = f"nli_use_question must be true or false, got {config['nli_use_question']!r}"
         raise TypeError(msg)
@@ -176,11 +183,30 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def run_name(config: Mapping[str, Any]) -> str:
-    """Results folder of a run below ``results/``, e.g. ``qwen0.5b/triviaqa_200``.
+def nli_settings(config: Mapping[str, Any]) -> NliSettings:
+    """The semantic setup a run's config asks for.
 
-    The embedding backend gets its own folder (``..._embedding``), so it never
-    overwrites the NLI results.
+    Args:
+        config: One run's config.
+
+    Returns:
+        The settings the runner uses for this config.
+    """
+    return NliSettings(
+        model=config["nli_model"],
+        use_question=config["nli_use_question"],
+        backend=config["semantic_backend"],
+        embedding_model=config["embedding_model"],
+        threshold=config["embedding_threshold"],
+    )
+
+
+def run_name(config: Mapping[str, Any]) -> str:
+    """Results folder of a run below ``results/``, keyed by the semantic setup.
+
+    The default NLI setup keeps ``<model>/<dataset>_<n>`` and the default embedding
+    setup ``..._embedding``; any other setup gets its own suffix, e.g.
+    ``qwen0.5b/triviaqa_200_deberta-base`` (``common.nli_matrix.results_run_name``).
 
     Args:
         config: One run's config.
@@ -188,10 +214,7 @@ def run_name(config: Mapping[str, Any]) -> str:
     Returns:
         The run name.
     """
-    name = f"{config['model']}/{config['dataset']}_{config['n']}"
-    if config["semantic_backend"] != "nli":
-        name += f"_{config['semantic_backend']}"
-    return name
+    return results_run_name(f"{config['model']}/{config['dataset']}_{config['n']}", nli_settings(config))
 
 
 def swept_keys(raw: dict[str, Any]) -> list[str]:

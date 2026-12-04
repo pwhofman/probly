@@ -321,6 +321,7 @@ def run_one(config: dict, methods: dict[str, MethodSpec], args: argparse.Namespa
         use_question=config["nli_use_question"],
         backend=config["semantic_backend"],
         threshold=config["embedding_threshold"],
+        embedding_model=config["embedding_model"],
     )
     nli_file = nli_cache_path(cache_path(config["model"], config["n"], config["dataset"]), nli)
     cached = count_cached_questions(nli_file, nli, rows)

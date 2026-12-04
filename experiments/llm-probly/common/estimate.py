@@ -20,16 +20,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common import data, io
-from common.config import run_name
+from common.config import nli_settings, run_name
 from common.data import cache_path, load_jsonl
 from common.nli_matrix import NliSettings, cached_nli_seconds, count_cached_questions, nli_cache_path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from pathlib import Path
 
     from common.registry import MethodSpec
 
@@ -63,23 +63,6 @@ def shown(path: Path) -> str:
     """Path relative to ``experiments/llm-probly`` when it is inside, for shorter notes."""
     root = data.DATA_DIR.parent
     return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
-
-
-def nli_settings_of(config: Mapping[str, Any]) -> NliSettings:
-    """The NLI setup a run's config asks for.
-
-    Args:
-        config: One run's config.
-
-    Returns:
-        The settings the runner would use for this config.
-    """
-    return NliSettings(
-        model=config["nli_model"],
-        use_question=config["nli_use_question"],
-        backend=config["semantic_backend"],
-        threshold=config["embedding_threshold"],
-    )
 
 
 def generation_rate(config: Mapping[str, Any]) -> tuple[float | None, str]:
@@ -121,7 +104,7 @@ def nli_rate(settings: NliSettings, model: str) -> tuple[float | None, str]:
     Returns:
         Seconds per question (None if no cache of this setup has a timing) and where it comes from.
     """
-    pattern = f"*.nli.{settings.tag}.npz"
+    pattern = "*" + nli_cache_path(Path("x.jsonl"), settings).name[1:]  # e.g. *.nli.deberta-large.npz
     for paths in (sorted((data.DATA_DIR / model).glob(pattern)), sorted(data.DATA_DIR.glob(f"*/{pattern}"))):
         for path in paths:
             seconds = cached_nli_seconds(path)
@@ -182,7 +165,7 @@ def estimate_runs(
 
         nli: float | None = 0.0
         if any(spec.uses_nli for spec in methods.values()):
-            settings = nli_settings_of(config)
+            settings = nli_settings(config)
             nli_file = nli_cache_path(data_file, settings)
             cached = count_cached_questions(nli_file, settings, load_jsonl(data_file)) if data_file.exists() else 0
             missing = 0 if nli_file in made else n - cached

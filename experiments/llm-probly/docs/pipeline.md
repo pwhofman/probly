@@ -54,6 +54,7 @@ methods: all               # "all" or a list of method names (default all)
 semantic_backend: nli      # nli | embedding: how the semantic methods compare answers (default nli)
 nli_model: deberta-large   # NLI model of the semantic methods (deberta-base, deberta-large or a HF name)
 nli_use_question: false    # put the question in front of each answer before NLI (default false)
+embedding_model: sentence-transformers/all-mpnet-base-v2  # model of the embedding backend (default)
 embedding_threshold: 0.9   # cosine threshold of the embedding backend (default 0.9)
 max_hours: 2               # stop before starting if the estimated time of all runs is longer (default 2)
 max_runs: 20               # stop before starting if the config describes more runs (default 20)
@@ -77,8 +78,12 @@ semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 cache or NLI cache share it, so a sweep over `semantic_backend` on an existing cache makes no generation call.
 `uv run python -m cli plan --config <yaml>` prints the same runs without running anything: their results
 folders, the swept values, whether the generation cache exists (and whether its precision matches), and the
-time estimate below. Results folders are named `<model>/<dataset>_<n>[_embedding]`, so a sweep whose runs would
-share a folder (for example two `nli_model` values) is rejected until results are keyed by the semantic setup.
+time estimate below. Results folders are keyed by the semantic setup (`results_run_name` in
+`common/nli_matrix.py`): the default NLI setup keeps `<model>/<dataset>_<n>`, the default embedding setup
+`..._embedding`, and every other setup gets its own suffix (`..._deberta-base`, `..._deberta-large+question`,
+`..._embedding-<model>@<threshold>`), so sweeps over `nli_model`, `nli_use_question`, `embedding_model` or
+`embedding_threshold` work. A sweep whose runs would still share a folder is rejected, for example two
+`embedding_threshold` values with the NLI backend, which ignores the threshold.
 
 **Time estimate and limits.** Before any work, `cli run` (and `cli plan`) estimates the time of all runs from
 timings that earlier runs stored (`common/estimate.py`):
