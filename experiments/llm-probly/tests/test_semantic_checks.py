@@ -159,3 +159,16 @@ def test_the_pipeline_rejects_a_model_with_permuted_labels_and_does_not_keep_it(
     with pytest.raises(SemanticModelError, match="fake/nli-model failed identical"):
         _se_common.get_clusterer()
     assert "fake/nli-model" not in _se_common._clusterers  # noqa: SLF001
+
+
+def test_cached_matrices_are_checked_too(monkeypatch, tmp_path):
+    """A broken matrix read from the cache file is rejected like a computed one."""
+    row = {"id": 0, "model": "fake", "question": "q", "greedy_answer": "a", "samples": ["a", "b"]}
+    key = _se_common.matrix_key(row)
+    broken = torch.full((3, 3, 3), 0.5)  # triples sum to 1.5
+    monkeypatch.setattr(_se_common, "_matrices", {})
+    monkeypatch.setattr(_se_common, "nli_cache_file", lambda: tmp_path / "x.npz")
+    monkeypatch.setattr(_se_common, "_disk_entries", lambda _path: {0: (key, broken)})
+    monkeypatch.setattr(_se_common, "cached_nli_seconds", lambda _path: 0.0)
+    with pytest.raises(SemanticModelError, match="sum to 1"):
+        _se_common.prepare_matrices([row])
