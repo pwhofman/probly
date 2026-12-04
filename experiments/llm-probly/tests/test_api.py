@@ -134,9 +134,11 @@ def test_more_certain_generation_gets_higher_confidence(monkeypatch: pytest.Monk
 
 
 @pytest.mark.usefixtures("profiles")
-def test_unknown_model_returns_404() -> None:
-    r = client.post("/uncertainty", json={"question": "hi", "model": "does-not/exist"})
+def test_unknown_short_name_returns_404() -> None:
+    # Without a profile and without a Hugging Face id there is no model to load.
+    r = client.post("/uncertainty", json={"question": "hi", "model": "does-not-exist"})
     assert r.status_code == 404
+    assert "Hugging Face id" in r.json()["detail"]
 
 
 @pytest.mark.usefixtures("profiles")
@@ -423,3 +425,29 @@ def test_text_only_access_uses_the_text_only_tier(profiles: Path) -> None:
 def test_unknown_access_level_is_rejected() -> None:
     r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "access": "black_box"})
     assert r.status_code == 422
+
+
+def test_unknown_model_gets_the_fallback_vote(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two profiled models choose likelihood_mean, one msp: likelihood_mean wins the vote.
+    save_profile(make_profile(name="a"), profiles / "a.json")
+    save_profile(make_profile(name="b", method="msp"), profiles / "b.json")
+    calls = []
+    monkeypatch.setattr(
+        "api.app.generate", lambda model_id, _q: calls.append(model_id) or fake_generation(math.log(0.9))
+    )
+    r = client.post("/uncertainty", json={"question": "hi", "model": "org/new-model"})
+    assert r.status_code == 200
+    body = r.json()
+    assert calls == ["org/new-model"]
+    assert (body["method"], body["fallback"], body["calibrated"]) == ("likelihood_mean", True, False)
+    assert body["uncertainty"] == pytest.approx(-math.log(0.9))
+    assert body["confidence"] is None  # likelihood_mean is not a probability, and nothing calibrates it
+    assert sorted(body["evidence"]) == ["a: likelihood_mean", "b: msp", "tiny: likelihood_mean"]
+    assert "cli plan" in body["recommended_benchmark"]
+
+
+def test_fallback_with_text_only_access_and_no_text_only_choice_returns_422(profiles: Path) -> None:
+    del profiles
+    r = client.post("/uncertainty", json={"question": "hi", "model": "org/new-model", "access": "text_only"})
+    assert r.status_code == 422
+    assert "No profiled model" in r.json()["detail"]

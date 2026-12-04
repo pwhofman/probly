@@ -45,6 +45,7 @@ class UncertaintyResponse(BaseModel):
         calibrated: False if ``confidence`` does not come from a fitted calibration.
         fallback: True if the model has no profile and the method was voted by others.
         evidence: For a fallback: which profile chose which method (``"qwen0.5b: msp"``).
+        recommended_benchmark: For a fallback: how to benchmark the model for a calibrated profile.
     """
 
     answer: str
@@ -56,3 +57,4 @@ class UncertaintyResponse(BaseModel):
     calibrated: bool = True
     fallback: bool = False
     evidence: list[str] = Field(default_factory=list)
+    recommended_benchmark: str | None = None

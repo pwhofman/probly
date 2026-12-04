@@ -1,0 +1,85 @@
+"""Tests for the fallback vote (api/fallback.py) on synthetic and on the saved profiles."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from api.fallback import fallback_vote, profile_pick
+from selector.profile import PROFILES_ROOT, Calibration, MethodChoice, Metrics, Profile, TierChoice, load_profile
+
+METRICS = Metrics(auroc=0.7, auroc_low=0.6, auroc_high=0.8, prr=0.3, prr_low=0.2, prr_high=0.4)
+
+
+def profile(model: str, method: str, cost: float = 1.0) -> Profile:
+    """A minimal valid profile whose main choice is ``method``."""
+    return Profile(
+        model=model,
+        model_id=f"org/{model}",
+        dataset="triviaqa",
+        n_questions=200,
+        split_seed=0,
+        calibration_size=100,
+        method=MethodChoice(name=method, family="baseline", access="logprobs", cost=cost),
+        reason="test",
+        calibration_metrics=METRICS,
+        calibration=Calibration(type="platt", parameters={"a": 1.0, "b": 0.0}),
+    )
+
+
+SAVED = [load_profile(path) for path in sorted(PROFILES_ROOT.glob("*.json"))]
+
+
+def test_saved_profiles_vote_likelihood_mean_for_logprobs_access() -> None:
+    # As in plan 4.3: likelihood_mean is chosen on 0.5B and 1.5B; 3B chose p_true_zeroshot,
+    # 7B chose mean_token_entropy, which needs white_box access and so does not vote here.
+    vote = fallback_vote(SAVED, "logprobs")
+    assert vote is not None
+    assert vote.method == "likelihood_mean"
+    assert "qwen7b: no method fits" in vote.evidence
+
+
+def test_saved_profiles_with_budget_1_leave_out_p_true() -> None:
+    vote = fallback_vote(SAVED, "white_box", budget=1)
+    assert vote is not None
+    assert vote.method == "likelihood_mean"
+    assert "qwen3b: no method fits" in vote.evidence  # p_true_zeroshot costs 2
+
+
+def test_saved_profiles_have_no_text_only_choice() -> None:
+    assert fallback_vote(SAVED, "text_only") is None
+
+
+def test_a_method_the_api_cannot_compute_does_not_win() -> None:
+    profiles = [profile("a", "p_true_zeroshot", cost=2), profile("b", "p_true_zeroshot", cost=2), profile("c", "msp")]
+    vote = fallback_vote(profiles, "logprobs", servable={"msp", "likelihood_mean"})
+    assert vote is not None
+    assert vote.method == "msp"
+
+
+def test_same_family_profiles_vote_first() -> None:
+    profiles = [profile("qwen-a", "likelihood_mean"), profile("qwen-b", "likelihood_mean"), profile("llama-a", "msp")]
+    family = {"qwen-a": "qwen", "qwen-b": "qwen", "llama-a": "llama"}
+    vote = fallback_vote(profiles, "logprobs", family_of=family.get, family="llama")
+    assert vote is not None
+    assert vote.method == "msp"
+    assert vote.evidence == ["llama-a: msp"]
+    # A family without profiles: everyone votes.
+    vote = fallback_vote(profiles, "logprobs", family_of=family.get, family="gemma")
+    assert vote is not None
+    assert vote.method == "likelihood_mean"
+
+
+def test_a_tie_goes_to_the_cheaper_method() -> None:
+    profiles = [profile("a", "p_true_zeroshot", cost=2), profile("b", "msp")]
+    vote = fallback_vote(profiles, "logprobs")
+    assert vote is not None
+    assert vote.method == "msp"
+
+
+def test_a_schema_2_profile_votes_with_its_budget_tier() -> None:
+    tiered = replace(
+        profile("a", "p_true_zeroshot", cost=2),
+        tiers={"logprobs": {"1": TierChoice(method="msp", cost=1.0, auroc=0.7), "inf": None}},
+    )
+    assert profile_pick(tiered, "logprobs", budget=1) == "msp"
+    assert profile_pick(tiered, "logprobs", budget=None) is None  # the inf tier found nothing
