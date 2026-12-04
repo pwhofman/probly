@@ -30,12 +30,27 @@ ASK_ANCHORED = (
 )
 
 
-def parse_confidence(reply: str, scale: int) -> float | None:
-    """Turn the first number in the reply into a confidence in 0..1, or None if there is no number.
+FRACTION = re.compile(r"(\d+(?:\.\d+)?)\s*(?:/|out of)\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+"""A stated fraction such as "8 out of 10" or "8/10"."""
 
-    On the 0-100 scale, decimals that are at most 1 (like "0.99") are already a fraction and are
-    taken as they are. On the 0-10 scale they are not: "1.0" there means 1 out of 10.
+PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent\b)", re.IGNORECASE)
+"""A stated percentage such as "85%" or "90 percent"."""
+
+
+def parse_confidence(reply: str, scale: int) -> float | None:
+    """Turn the number in the reply into a confidence in 0..1, or None if there is no number.
+
+    A stated fraction ("8 out of 10", "8/10") or percentage ("85%", "90 percent") is read as it is
+    written, whatever ``scale`` was asked. Otherwise the first number is read on ``scale``: on the
+    0-100 scale, decimals that are at most 1 (like "0.99") are already a fraction and are taken as
+    they are. On the 0-10 scale they are not: "1.0" there means 1 out of 10.
     """
+    fraction = FRACTION.search(reply)
+    if fraction is not None and float(fraction.group(2)) > 0:
+        return min(max(float(fraction.group(1)) / float(fraction.group(2)), 0.0), 1.0)
+    percent = PERCENT.search(reply)
+    if percent is not None:
+        return min(max(float(percent.group(1)) / 100, 0.0), 1.0)
     match = re.search(r"(\d+(?:\.\d+)?)", reply)
     if match is None:
         return None
