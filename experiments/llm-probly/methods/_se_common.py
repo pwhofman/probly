@@ -104,6 +104,10 @@ def prepare_matrices(rows: list[dict]) -> None:
 
     Missing matrices are computed ``QUESTIONS_PER_BATCH`` questions per model batch. If a cache
     file is set and anything was computed, the file is rewritten with the old and new entries.
+    Every matrix, read from the cache or computed, goes through ``check_matrix``.
+
+    Raises:
+        SemanticModelError: If a matrix has the wrong shape or is not a probability per pair.
     """
     global nli_pairs_scored  # noqa: PLW0603
     path = nli_cache_file()
@@ -112,6 +116,7 @@ def prepare_matrices(rows: list[dict]) -> None:
         key = matrix_key(row)
         cached = entries.get(row["id"]) if path is not None else None
         if key not in _matrices and cached is not None and cached[0] == key:
+            check_matrix(cached[1])  # cheap; cache files written before the checks existed are covered too
             _matrices[key] = cached[1]
             _nli_seconds[key] = cached_nli_seconds(path) if path is not None else 0.0
 

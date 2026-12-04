@@ -290,7 +290,10 @@ No method computes a wrong formula. The two problems were in the inputs (below).
 ### Probe pairs (any NLI model, Day 2)
 
 Run once when a semantic model is loaded, before any matrix is built. A model that fails a probe
-is rejected with a message naming the probe.
+is rejected with a message naming the probe. A run that finds every matrix in its cache file does
+not load the model, so the probes do not run there; every cached matrix still goes through the
+matrix invariants below (all 6405 matrices in the repo's cache files pass them, checked once on
+2026-12-04).
 
 | Probe | Pair | Expected |
 |---|---|---|
@@ -312,6 +315,10 @@ A model with permuted labels fails the identical probe (entailment would be read
 ### Embedding invariants (embedding backend, Day 2)
 
 - Every embedding is finite and has unit length (tolerance 1e-4); a non-normalized embedder is rejected.
+  The clusterer normalizes again, so today's cosines would not change; the check makes sure the
+  embedder is configured like the validated one (`normalize_embeddings=True`, as in
+  `HFEmbeddingSemanticClusterer.from_model_name`), so code that reads its vectors directly gets
+  cosines from dot products, and the threshold 0.9 keeps its meaning.
 - Cosine of identical texts is 1; all cosines lie in [-1, 1].
 - Two texts are in the same cluster exactly when their cosine is above the threshold.
 - The similarity read by the graph measures and CoCoA is the cosine (identical = 1); under both
