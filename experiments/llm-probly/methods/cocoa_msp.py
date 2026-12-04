@@ -2,6 +2,8 @@
 
 Reads the cache (greedy token log-probs) and the shared NLI matrix, so it needs no model
 call and no extra NLI pass. See ``common/hybrid.py``.
+The record stores the log-prob source of msp (``logprob_source``: raw or processed), because the
+confidence part is msp's score.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ def score(
 ) -> dict[str, Any]:
     """Score every row; see CONTRACT.md for the record format."""
     _se_common.prepare_matrices(rows)
-    record = cocoa_record(NAME, rows, msp.score(rows), _se_common.get_matrix)
+    confidence = msp.score(rows)
+    record = cocoa_record(NAME, rows, confidence, _se_common.get_matrix)
     record["nli"] = nli_settings().tag
+    record["logprob_source"] = confidence["logprob_source"]  # the log-probs msp read: raw or processed
     return record

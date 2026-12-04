@@ -146,6 +146,17 @@ def test_cocoa_msp_plugin():
     # -log P: 1.0 and 2.0; inconsistency: 1 - 2/4 and 1 - 1/4
     assert record["uncertainty"] == pytest.approx([0.5, 1.5])
     assert record["nli"] == NliSettings().tag
+    assert record["logprob_source"] == "processed"
+
+
+@pytest.mark.usefixtures("fake_nli")
+def test_cocoa_msp_uses_the_same_log_probs_as_msp():
+    # raw log-probs that differ from the processed ones: -log P = 2.0 and 1.0
+    rows = [dict(ROWS[0], greedy_token_logprobs_raw=[-1.0, -1.0]), dict(ROWS[1], greedy_token_logprobs_raw=[-1.0])]
+    record = cocoa_msp.score(rows)
+    assert record["logprob_source"] == "raw"
+    # inconsistency as above: 1 - 2/4 and 1 - 1/4
+    assert record["uncertainty"] == pytest.approx([1.0, 0.75])
 
 
 @pytest.mark.usefixtures("fake_nli")
