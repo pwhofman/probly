@@ -6,9 +6,12 @@ Uses probly's ``HFSelfEvaluator.sample_judgments`` (written in week 1, in the li
 replies of a question come from one ``generate`` call (``num_return_sequences``). Putting several questions into
 one call is possible (BATCH_SIZE), but on CPU it was 3 to 5 times slower, so the default is 1 question per call.
 No logits needed, but 10 sampled replies per question (the most expensive method).
-Uncertainty = 1 - p_true (score contract rule 1).
+p_true = True replies / readable replies; a reply that is neither True nor False is not counted
+(counting it as False would make an unreadable reply look like a "no").
+Uncertainty = 1 - p_true (score contract rule 1). If no reply is readable, the row is failed.
 Also stores parsed_fraction per question: how many of the 10 replies could be
-read as True or False (the empirical version of coverage).
+read as True or False (the empirical version of coverage), and the raw replies, so that a change of
+the parser needs no rerun.
 """
 
 from __future__ import annotations
@@ -54,12 +57,15 @@ def score(
     uncertainty, failed, parsed_fraction = [], [], []
     for texts in replies:
         judgments = [parse_judgment(text) for text in texts]
-        unparsed = sum(judgment is None for judgment in judgments)
-        p = sum(judgment is True for judgment in judgments) / len(judgments)
-        parsed_fraction.append(1 - unparsed / len(judgments))
-        no_reply_parsed = unparsed == len(judgments)
-        uncertainty.append(1.0 if no_reply_parsed else 1.0 - p)  # contract rule 3
-        failed.append(no_reply_parsed)
+        parsed = [judgment for judgment in judgments if judgment is not None]
+        parsed_fraction.append(len(parsed) / len(judgments))
+        if not parsed:  # nothing readable: failed with uncertainty 1.0 (contract rule 3)
+            uncertainty.append(1.0)
+            failed.append(True)
+            continue
+        p = sum(parsed) / len(parsed)  # True counts as 1; unreadable replies are left out
+        uncertainty.append(1.0 - p)
+        failed.append(False)
 
     return {
         "method": NAME,
@@ -67,6 +73,7 @@ def score(
         "answer": "greedy",
         "probability": True,  # uncertainty = 1 - probability, so summary.py computes ECE
         "parsed_fraction": parsed_fraction,
+        "replies": replies,
         "ids": [row["id"] for row in rows],
         "uncertainty": uncertainty,
         "failed": failed,
