@@ -74,6 +74,21 @@ class FakeTokenizer:
         return {"input_ids": torch.tensor(input_ids), "attention_mask": torch.tensor(masks)}
 
 
+def word_start_id(char: str) -> int:
+    """A different id for a character at the start of a text, like SentencePiece's "▁A"."""
+    return (char_id(char) + 50) % 100 + 1
+
+
+class WordStartTokenizer(FakeTokenizer):
+    """Like a SentencePiece tokenizer: the first character of an encoded text gets a word-start id."""
+
+    def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
+        ids = super().encode(text, add_special_tokens)
+        if ids:
+            ids[0] = word_start_id(text[0])
+        return ids
+
+
 class FakeModel:
     """Model whose last-token logits depend on the tokens, on position ids and on the attention mask."""
 
@@ -162,8 +177,32 @@ def test_p_true_matches_manual_computation() -> None:
 def test_chat_groups_uses_the_chat_template() -> None:
     evaluator = HFSelfEvaluator(FakeModel(), FakeTokenizer(), mode="chat_groups")
     evaluator.evaluate(QUESTIONS, ANSWERS)
-    # The evaluator works on its own copy of the tokenizer.
-    assert evaluator.tokenizer.template_calls == len(QUESTIONS)
+    # The evaluator works on its own copy of the tokenizer; one more call builds the context of the option ids.
+    assert evaluator.tokenizer.template_calls == len(QUESTIONS) + 1
+
+
+def test_option_ids_are_read_in_context() -> None:
+    tokenizer = WordStartTokenizer()
+    # Alone, "A" is a word-start token, which is not the token the model predicts after " (".
+    assert tokenizer.encode("A", add_special_tokens=False) == [word_start_id("A")]
+    model = FakeModel()
+    result = HFSelfEvaluator(model, tokenizer, batch_size=1).evaluate(QUESTIONS, ANSWERS)
+    # FakeTokenizer has no word-start ids, so its option ids are the in-context ones.
+    reference = HFSelfEvaluator(model, FakeTokenizer(), batch_size=1).evaluate(QUESTIONS, ANSWERS)
+    np.testing.assert_allclose(result.p_true, reference.p_true, atol=1e-6)
+    np.testing.assert_allclose(result.coverage, reference.coverage, atol=1e-6)
+
+
+def test_min_coverage_marks_low_coverage_answers_as_nan() -> None:
+    model, tokenizer = FakeModel(), FakeTokenizer()
+    plain = HFSelfEvaluator(model, tokenizer).evaluate(QUESTIONS, ANSWERS)
+    threshold = float(np.median(plain.coverage))
+    floored = HFSelfEvaluator(model, tokenizer, min_coverage=threshold).evaluate(QUESTIONS, ANSWERS)
+    low = plain.coverage < threshold
+    assert low.any()
+    assert np.isnan(floored.p_true[low]).all()
+    np.testing.assert_allclose(floored.p_true[~low], plain.p_true[~low])
+    np.testing.assert_allclose(floored.coverage, plain.coverage)  # coverage is still reported
 
 
 def test_original_tokenizer_is_not_modified() -> None:
@@ -185,6 +224,9 @@ def test_invalid_arguments_raise() -> None:
         HFSelfEvaluator(model, tokenizer, mode="nope")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="batch_size"):
         HFSelfEvaluator(model, tokenizer, batch_size=0)
+    for bad in (-0.1, 1.5):
+        with pytest.raises(ValueError, match="min_coverage"):
+            HFSelfEvaluator(model, tokenizer, min_coverage=bad)
     with pytest.raises(ValueError, match="Empty token group"):
         HFSelfEvaluator(model, FakeTokenizer(multi_token_options=True))
     evaluator = HFSelfEvaluator(model, tokenizer)

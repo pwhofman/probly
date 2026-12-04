@@ -72,7 +72,13 @@ def test_zeroshot_uncertainty_is_one_minus_p_true(monkeypatch):
     assert result["answer"] == "greedy"
     assert result["probability"] is True
     assert result["seconds_per_question"] >= 0.0
-    assert stub.init_kwargs == {"model": MODEL, "tok": TOKENIZER, "mode": "plain_ab", "batch_size": 8}
+    assert stub.init_kwargs == {
+        "model": MODEL,
+        "tok": TOKENIZER,
+        "mode": "plain_ab",
+        "batch_size": 8,
+        "min_coverage": 0.5,
+    }
     assert stub.evaluate_args == (["Q0?", "Q1?", "Q2?"], ["A0", "A1", "A2"])
 
 

@@ -4,7 +4,7 @@ The prompt adds "Here are some ideas that were brainstormed: ..." with the cache
 
 Thin wrapper around probly's ``HFSelfEvaluator`` in plain_ab mode (written in week 1, in the library since week 3).
 The samples come from the cache (row["samples"]), so no new generation.
-Uncertainty = 1 - p_true (score contract rule 1).
+Uncertainty = 1 - p_true (score contract rule 1). A row with coverage below MIN_COVERAGE is failed.
 Also stores coverage = P(A) + P(B) per question.
 """
 
@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 NAME = "p_true_brainstorm"
 MODE = "plain_ab"
 BATCH_SIZE = 8
+MIN_COVERAGE = 0.5
+"""Below this, most of the mass is not on A/B, so p_true is not trusted (failed row)."""
 
 
 def score(
@@ -40,7 +42,7 @@ def score(
     failed = [True] * len(rows)
     coverage = [float("nan")] * len(rows)
 
-    evaluator = HFSelfEvaluator(model, tok, mode=MODE, batch_size=BATCH_SIZE)
+    evaluator = HFSelfEvaluator(model, tok, mode=MODE, batch_size=BATCH_SIZE, min_coverage=MIN_COVERAGE)
     start = time.perf_counter()
     result = evaluator.evaluate(
         [rows[i]["question"] for i in with_samples],
@@ -61,6 +63,7 @@ def score(
         "answer": "greedy",
         "probability": True,  # uncertainty = 1 - probability, so summary.py computes ECE
         "mode": MODE,
+        "min_coverage": MIN_COVERAGE,
         "coverage": coverage,
         "ids": [row["id"] for row in rows],
         "uncertainty": uncertainty,
