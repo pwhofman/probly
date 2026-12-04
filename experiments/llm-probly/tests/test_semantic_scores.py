@@ -20,6 +20,8 @@ from common.semantic_scores import (
 import pytest
 import torch
 
+NLI = NliSettings()  # the matrices in these tests are NLI matrices
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTRADICTION, NEUTRAL, ENTAILMENT = 0, 1, 2  # probly's label order
 
@@ -106,7 +108,8 @@ def test_helper_gives_the_benchmark_scores(model):
         cache = nli_cache_path(ROOT / f"data/{model}/triviaqa_200.jsonl", settings)
         matrices = load_nli_cache(cache)["matrices"][:25]
         helper = [
-            scores_from_matrix(m, r["samples"], r["samples_ll_mean"]) for m, r in zip(matrices, rows, strict=True)
+            scores_from_matrix(m, r["samples"], r["samples_ll_mean"], settings=NLI)
+            for m, r in zip(matrices, rows, strict=True)
         ]
         assert [h[name] for h in helper] == pytest.approx(record["uncertainty"][:25], abs=1e-5), (name, tag)
 

@@ -34,7 +34,7 @@ def score_rows(rows: list[dict], name: str) -> dict:
         key = _se_common.matrix_key(row)
         try:
             if key not in _scores:
-                _scores[key] = graph_scores(_se_common.get_matrix(row))
+                _scores[key] = graph_scores(_se_common.get_matrix(row), settings=nli_settings())
             uncertainty.append(_scores[key][name])
             failed.append(False)
         except Exception:  # noqa: BLE001
