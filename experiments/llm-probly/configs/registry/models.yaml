@@ -4,24 +4,35 @@
 # results/<name>/, and in profiles/<name>.json. Read through common/models.py, never parsed by hand.
 #
 # Keys per model (defaults below apply when a key is left out):
-#   hf_id                 Hugging Face repository id
+#   hf_id                 Hugging Face repository id (backend hf, required there)
+#   model_id              the model name the server expects (backend openai_compat, required there)
+#   endpoint              base URL of an openai_compat server
 #   family                model family; models of one family share prompt quirks and selector fallback
 #   size                  label for tables and plots
 #   status                benchmarked: has caches and results; candidate: planned, not run yet
 #   gated                 true if the Hugging Face repository needs an access request
 #   license               licence id as stated on the model card
 #   precision             default precision (float32 | float16 | bfloat16); a config can override it
-#   backend               how the model is loaded: hf (transformers); more backends come later
+#   backend               hf (transformers, local) or openai_compat (an OpenAI-compatible server such as Ollama)
+#   trust_remote_code     passed to from_pretrained; only for models whose code is not in transformers
+#   stop_strings          extra stop strings of the family, besides EOS and the newline tokens
 #   chat_template_kwargs  extra keyword arguments for tokenizer.apply_chat_template
+#   signals               signals the model provides (common/capabilities.py Signal values); left out:
+#                         hf -> white box without hidden_states, openai_compat -> text only
+#   generation            overrides of the project's generation defaults (common/backends/base.py),
+#                         e.g. {repetition_penalty: 1.1}; a run config overrides these again
 #
-# Candidate ids and licences are from the plan and still have to be confirmed on the Hub.
+# Candidate ids and licences are confirmed on the Hub (4 Dec). Access: Gemma accepted, Llama pending.
 
 defaults:
   status: candidate
   gated: false
   precision: float32
   backend: hf
+  trust_remote_code: false
+  stop_strings: []
   chat_template_kwargs: {}
+  generation: {}
 
 models:
   # Benchmarked: the six models of scripts/generate.py before this file existed.
@@ -77,6 +88,12 @@ models:
     size: 1B
     gated: true
     license: llama3.2
+  llama3.2-3b:
+    hf_id: meta-llama/Llama-3.2-3B-Instruct
+    family: llama3.2
+    size: 3B
+    gated: true
+    license: llama3.2
   gemma3-1b:
     hf_id: google/gemma-3-1b-it
     family: gemma3
@@ -89,8 +106,18 @@ models:
     family: phi4
     size: 3.8B
     license: mit
+    # transformers has this architecture built in; set trust_remote_code: true only if loading fails
   olmo2-1b:
     hf_id: allenai/OLMo-2-0425-1B-Instruct
     family: olmo2
     size: 1B
+    license: apache-2.0
+
+  # Text-only backend (plan section 4.4): a local Ollama server, no Hugging Face weights.
+  ollama-qwen0.5b:
+    backend: openai_compat
+    model_id: qwen2.5:0.5b
+    endpoint: http://localhost:11434/v1
+    family: qwen2.5
+    size: 0.5B
     license: apache-2.0

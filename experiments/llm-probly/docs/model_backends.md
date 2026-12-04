@@ -1,7 +1,8 @@
 # Model backends and generation
 
-Design for the model interface (plan section 4.1, issues G1 to G4). Status: draft. Day 1 adds
-`configs/models.yaml` and `common/models.py`; the backend code follows on Day 2.
+Design and status of the model interface (plan section 4.1, issues G1 to G4). Built so far: the model
+registry (`configs/registry/models.yaml`, `common/models.py`), the backend protocol and the Hugging Face backend
+(`common/backends/`), and cache v3 in `scripts/generate.py`.
 
 ## Why
 
@@ -37,16 +38,27 @@ use those for the raw values instead of a logits processor.
 We take three ideas (explicit generation parameters, raw scores, `add_special_tokens=False`) but not
 the stat-calculator graph: our JSONL cache already plays the role of the stats store.
 
-## Model registry (Day 1)
+## Model registry
 
-`configs/models.yaml` holds one entry per model: Hugging Face id, family, size label, status
-(`benchmarked` or `candidate`), gated flag, licence, default precision, backend and
-`chat_template_kwargs`. `common/models.py` reads it (`get_model`, `model_names`, `hf_ids`) and rejects
-unknown keys, so a typo fails loudly. Family differences live in this file as data, not as code
+`configs/registry/models.yaml` holds one entry per model; it sits in a subfolder because config v2 reads
+every `configs/*.yaml` as a run config. Keys: family, size label, status (`benchmarked` or
+`candidate`), gated flag, licence, default precision, backend, and
+
+- the id the backend needs: `hf_id` for `hf`; `model_id` (and `endpoint`) for `openai_compat`, so a
+  model without Hugging Face weights, such as Ollama's `qwen2.5:0.5b`, fits the same format;
+- `chat_template_kwargs`, `stop_strings` (extra stop strings of a family; filled from the Day 4 smoke
+  runs), `trust_remote_code`;
+- `generation`: overrides of the project's generation defaults;
+- `signals`: the signals the model provides, when they differ from its backend's default (`hf`: white
+  box without hidden states; `openai_compat`: text only, since servers differ in whether they return
+  log-probs). `common.models.model_signals(spec)` gives the result, for `cli methods --model`.
+
+`common/models.py` reads it (`get_model`, `model_names`, `hf_ids`, `model_signals`) and rejects unknown
+keys and values, so a typo fails loudly. Family differences live in this file as data, not as code
 branches.
 
-`scripts/generate.py` takes `MODELS` from the registry (benchmarked models only, the same six ids as
-before). Candidate families become runnable once the backend applies `chat_template_kwargs` (Day 2).
+`scripts/generate.py` takes `MODELS` from the registry (benchmarked hf models, the same six ids as
+before).
 Moving the other lists (`MODEL_ORDER`, `SIZE_LABEL`, the scripts' own `MODELS`) is part of the
 pipeline and method work (plan, persons B and E).
 
@@ -61,30 +73,40 @@ A backend declares which signals it provides; a method declares which it needs
 | logprobs | + TOKEN_LOGPROBS, TOP_LOGPROBS(k) |
 | white_box | + FULL_DISTRIBUTION, PROMPT_SCORING, HIDDEN_STATES (declared, not provided yet) |
 
-## Backend protocol (Day 2)
+## Backend protocol
 
-`common/backends/base.py`:
+`common/backends/base.py` (no torch import); `load_backend("qwen0.5b", device=..., precision=...)`
+picks the class from the model's `backend` field:
 
 ```python
 class ModelBackend(Protocol):
     spec: ModelSpec
 
-    def capabilities(self) -> set[Signal]: ...
-    def generate(self, prompt: str, params: GenerationParams, n: int) -> list[Generation]: ...
-    def score_next_token(self, chat: list[dict], candidates: list[str]) -> dict[str, float]: ...
+    def capabilities(self) -> frozenset[Signal]: ...  # Signal from common.capabilities
+    def generate(self, prompt: str, params: GenerationParams, *, n: int, do_sample: bool) -> list[Generation]: ...
     def chat(self, messages: list[dict], params: GenerationParams) -> str: ...
+    def score_next_token(self, messages: list[dict], candidates: list[str]) -> dict[str, float]: ...
     def hidden_states(self, text: str) -> Any: ...  # raises NotImplementedError for now
 ```
 
-- `GenerationParams` lists every value explicitly: temperature, top_p, top_k, repetition_penalty,
-  max_new_tokens, number of samples, seed and stop rule. Precedence as in LM-Polygraph: run config >
-  `models.yaml` > project default. The project default does not read the model's own
-  `generation_config` (G2).
+- `GenerationParams` lists every value explicitly: temperature (0.7), top_p (1.0), top_k (0 = off),
+  repetition_penalty (1.0), max_new_tokens (32) and num_samples (10). `generation_params(spec, **run)`
+  resolves them as run config > `models.yaml` > project default. They never come from the model's own
+  `generation_config` (G2). The seed and the newline stop rule stay in `scripts/generate.py`.
 - `Generation` carries the text and, per scored token, the raw log-prob and entropy (from
   `output_logits`) and the processed ones (from `output_scores`) (G1).
 - `backends/hf.py` applies the chat template with `chat_template_kwargs`, tokenizes with
   `add_special_tokens=False` (G3), and falls back to the plain prompt with a warning when the tokenizer
   has no chat template (G4).
+- `capabilities()` returns `model_signals(spec)` and decides which methods run. A call that needs a
+  signal the backend lacks raises `UnsupportedSignalError` (a `NotImplementedError`) naming the signal:
+  a text-only backend raises it from `score_next_token` and `hidden_states`, the HF backend from
+  `hidden_states`.
+- `ignored_params` names the `GenerationParams` fields a backend cannot apply (an API without `top_k`,
+  say). The cache meta records them as `ignored_generation_params` next to `generation_params`, so a
+  reader sees which values really shaped the samples. The HF backend applies all of them.
+- Greedy decoding resets temperature, top-p and top-k to transformers' own defaults (it ignores them
+  anyway), so transformers no longer warns about invalid generation flags.
 - `score_next_token` is what p(True) needs: the probability of each candidate token after the chat.
   Option token ids are taken in context (`encode(prompt + "A")` minus `encode(prompt)`), which the
   self-evaluation fixes (person B) build on.
@@ -94,10 +116,14 @@ class ModelBackend(Protocol):
 v3 keeps every v2 field, so all methods keep reading old caches. New:
 
 - rows: `greedy_token_logprobs_raw`, `greedy_token_entropies_raw`, `greedy_ll_sum_raw`,
-  `greedy_ll_mean_raw`, `samples_ll_sum_raw`, `samples_ll_mean_raw`. The v2 fields keep the processed
+  `greedy_ll_mean_raw`, `samples_ll_sum_raw`, `samples_ll_mean_raw` (`scripts.generate.cache_fields`). The v2 fields keep the processed
   values, so old and new caches mean the same thing for the same field name.
-- `.meta.json`: `cache_version: 3`, `backend`, `logprob_source` (`raw_and_processed`), and
-  `generation_params` with every value used, including the ones that came from the model.
+- `.meta.json` settings: `cache_version: 3`, `backend`, `logprob_source` (`raw_and_processed`), and
+  `generation_params` with every value used. The model's own sampling defaults stay in
+  `environment.model_generation_config` for reference.
+
+`common.generation.generate_answers` (used by the API and the semantic demo) now returns the raw
+fields too, but keeps the v2 tokenization until those callers move to the backend.
 
 `scripts/rescore_cache.py` (Day 3) adds the raw fields to v2 caches by teacher forcing the stored
 answers, without generating again.
@@ -106,8 +132,12 @@ answers, without generating again.
 
 The new project defaults (top_p 1.0, top_k 0, repetition_penalty 1.0) give different Qwen samples
 from today's caches, which used Qwen's own top_p 0.8, top_k 20 and penalty 1.1. Passing those values
-explicitly must reproduce `data/qwen0.5b/triviaqa_5.jsonl` exactly; that is the regression test for
-the backend.
+explicitly must reproduce `data/qwen0.5b/triviaqa_5.jsonl`:
+
+    uv run python -m scripts.generate --model qwen0.5b --n 5 --top-p 0.8 --top-k 20 --repetition-penalty 1.1
+
+`tests/test_backends.py` checks the same on a tiny offline model: with the v2 parameters the backend
+gives the v2 code's greedy answer, samples and log-probs.
 
 Open decision for the team: new runs use the explicit defaults, so the existing Qwen results and
 new-family results come from the same sampling setup only after a Qwen rerun (planned for
@@ -120,7 +150,8 @@ Filled in on Day 4 from 5-question smoke runs.
 | Model | Chat template | BOS | Stop | Option tokens | Notes |
 |---|---|---|---|---|---|
 | qwen3-1.7b | | | | | `enable_thinking: false` |
-| llama3.2-1b | | | | | gated |
-| gemma3-1b | | | | | gated, bfloat16 |
-| phi4-mini | | | | | |
+| llama3.2-1b / 3b | | | | | gated, access pending (4 Dec) |
+| gemma3-1b | | | | | gated, access accepted; bfloat16 |
+| phi4-mini | | | | | built into transformers; `trust_remote_code` only if loading fails |
 | olmo2-1b | | | | | fallback if a gated family has no access |
+| ollama-qwen0.5b | | | | | `openai_compat`, text only |
