@@ -6,7 +6,7 @@ from typing import Any
 
 from common.io import validate_scores
 from common.registry import get
-from methods import lexical_similarity, mean_token_entropy, msp
+from methods import lexical_similarity, likelihood_mean, mean_token_entropy, msp
 import pytest
 
 
@@ -51,6 +51,16 @@ def test_empty_answer_is_failed(plugin):
     rec = plugin.score(ROWS)
     assert rec["failed"] == [False, False, True]
     assert rec["uncertainty"][2] == 1.0
+
+
+def test_likelihood_mean_empty_answer_is_failed():
+    rows = [
+        {"id": 0, "model": "test/model", "greedy_ll_mean": -0.5, "greedy_token_logprobs": [-0.4, -0.6]},
+        {"id": 1, "model": "test/model", "greedy_ll_mean": 0.0, "greedy_token_logprobs": []},  # empty answer
+    ]
+    rec = likelihood_mean.score(rows)
+    assert rec["uncertainty"] == pytest.approx([0.5, 1.0])
+    assert rec["failed"] == [False, True]
 
 
 def test_rouge_l():

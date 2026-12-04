@@ -146,13 +146,13 @@ def test_empirical_plugin_needs_the_model():
 def test_empirical_p_true_is_the_share_of_true_judgments(monkeypatch):
     replies = [
         ["True"] * 8 + ["False"] * 2,  # p = 0.8, uncertainty 0.2
-        ["(A)", "(B)", "B", "maybe"],  # p = 0.25 of 4, one reply unreadable
+        ["(A)", "(B)", "B", "maybe"],  # 1 True of 3 readable replies; "maybe" is not counted as False
         ["False"] * 10,  # p = 0, a valid answer
     ]
     stub = StubJudge(replies)
     monkeypatch.setattr(p_true_empirical, "HFSelfEvaluator", stub.factory)
     result = p_true_empirical.score(make_rows(), model=FAKE_LM, tok=TOKENIZER)
-    assert result["uncertainty"] == pytest.approx([0.2, 0.75, 1.0])
+    assert result["uncertainty"] == pytest.approx([0.2, 1 - 1 / 3, 1.0])
     assert result["failed"] == [False, False, False]
     assert result["parsed_fraction"] == pytest.approx([1.0, 0.75, 1.0])
     assert stub.call == (["Q0?", "Q1?", "Q2?"], ["A0", "A1", "A2"], 10)
@@ -175,3 +175,14 @@ def test_empirical_no_readable_reply_is_failed_with_uncertainty_one(monkeypatch)
     assert result["uncertainty"] == pytest.approx([1.0, 0.0])
     assert result["failed"] == [True, False]
     assert result["parsed_fraction"] == pytest.approx([0.0, 1.0])
+
+
+def test_empirical_unreadable_replies_are_not_counted_as_false(monkeypatch):
+    # 4 True, 1 False, 5 unreadable: p(True) = 4/5, not 4/10
+    replies = [["A"] * 4 + ["B"] + ["..."] * 5]
+    stub = StubJudge(replies)
+    monkeypatch.setattr(p_true_empirical, "HFSelfEvaluator", stub.factory)
+    result = p_true_empirical.score(make_rows(1), model=FAKE_LM, tok=TOKENIZER)
+    assert result["uncertainty"] == pytest.approx([0.2])
+    assert result["failed"] == [False]
+    assert result["replies"] == replies  # stored, so a later fix needs no rerun
