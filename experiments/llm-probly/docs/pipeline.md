@@ -97,7 +97,9 @@ never reuses or overwrites the default answers. Values equal to the default add 
 the settings to `scripts.generate` and stops if a v3 cache records other settings than the config
 resolves to. Caches older than v3 do not record their generation settings (the Qwen caches were made
 with the model's own generation config, top_p 0.8, top_k 20, repetition penalty 1.1), so they cannot be
-checked here; `cli support` marks them until they are rescored. `cli plan` prints the resolved settings.
+checked here; `cli support` marks them until they are rescored. `scripts.generate` refuses to replace a
+finished cache whose recorded settings differ or are not recorded (`--overwrite` forces it). `cli plan` prints
+the resolved settings.
 
 **Time estimate and limits.** Before any work, `cli run` (and `cli plan`) estimates the time of all runs from
 timings that earlier runs stored (`common/estimate.py`):

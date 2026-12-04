@@ -125,3 +125,19 @@ def test_generate_writes_a_tagged_cache_for_non_default_settings():
     assert generate.cache_tag(args) == ""
     args.temperature, args.seed = 0.5, 3
     assert generate.cache_tag(args) == "seed3-t0.5"
+
+
+def test_generate_does_not_replace_a_finished_cache_with_other_settings(tmp_path):
+    out, meta = tmp_path / "triviaqa_5.jsonl", tmp_path / "triviaqa_5.meta.json"
+    wanted = {"generation_params": GenerationParams().as_dict()}
+    generate.check_finished(out, meta, wanted, overwrite=False)  # no cache yet
+    out.write_text("{}\n")
+    meta.write_text(json.dumps({"settings": {"precision": "float32"}}))  # v2: settings not recorded
+    with pytest.raises(SystemExit, match="unrecorded"):
+        generate.check_finished(out, meta, wanted, overwrite=False)
+    meta.write_text(json.dumps({"settings": {"generation_params": GenerationParams(top_p=0.8).as_dict()}}))
+    with pytest.raises(SystemExit, match="--overwrite"):
+        generate.check_finished(out, meta, wanted, overwrite=False)
+    generate.check_finished(out, meta, wanted, overwrite=True)
+    meta.write_text(json.dumps({"settings": wanted}))
+    generate.check_finished(out, meta, wanted, overwrite=False)  # same settings: fine

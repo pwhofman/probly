@@ -92,6 +92,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--precision", choices=sorted(PRECISIONS), default=None, help="default: the model's entry in models.yaml"
     )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="replace a finished cache made with other generation settings"
+    )
     gen = parser.add_argument_group("generation (default: models.yaml, then the project defaults)")
     gen.add_argument("--temperature", type=float)
     gen.add_argument("--top-p", type=float)
@@ -178,6 +181,26 @@ def check_resume(meta_path: Path, wanted: dict) -> None:
         raise SystemExit(msg)
 
 
+def check_finished(out_path: Path, meta_path: Path, wanted: dict, *, overwrite: bool) -> None:
+    """Stop before a finished cache is replaced by answers sampled with other generation settings.
+
+    A finished cache keeps its name when it is rescored to v3, so an untagged run must not
+    silently regenerate it with the new project defaults. Caches without recorded settings
+    (before v3) count as different.
+    """
+    if not out_path.exists() or overwrite:
+        return
+    old = json.loads(meta_path.read_text())["settings"] if meta_path.exists() else {}
+    recorded = old.get("generation_params")
+    if recorded != wanted["generation_params"]:
+        msg = (
+            f"{out_path} exists and was generated with {recorded or 'unrecorded (pre-v3)'} generation settings, "
+            f"not {wanted['generation_params']}. Set other values in the config (they give a tagged cache), "
+            "or pass --overwrite to replace it."
+        )
+        raise SystemExit(msg)
+
+
 def write_meta(meta_path: Path, run_settings: dict, extra: dict) -> None:
     """Write the meta file next to the cache."""
     meta = {"settings": run_settings, **extra}
@@ -195,6 +218,7 @@ def main() -> None:
     partial_path.parent.mkdir(parents=True, exist_ok=True)
 
     run_settings = settings(args)
+    check_finished(out_path, meta_path, run_settings, overwrite=args.overwrite)
     if partial_path.exists():
         check_resume(meta_path, run_settings)
     done = {row["id"] for row in load_jsonl(partial_path)} if partial_path.exists() else set()
