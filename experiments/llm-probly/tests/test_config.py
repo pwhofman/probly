@@ -11,10 +11,7 @@ import yaml
 
 from scripts import run_benchmark
 
-NOT_RUN_CONFIGS = {"models.yaml"}  # the model registry (Person A) lives next to the run configs
-CONFIGS = sorted(
-    p for p in (Path(__file__).resolve().parent.parent / "configs").glob("*.yaml") if p.name not in NOT_RUN_CONFIGS
-)
+CONFIGS = sorted((Path(__file__).resolve().parent.parent / "configs").glob("*.yaml"))  # registry/ is not a run config
 BASE = {"model": "qwen0.5b", "dataset": "triviaqa", "n": 5}
 
 
