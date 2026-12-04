@@ -27,7 +27,14 @@ from typing import TYPE_CHECKING
 from common.data import cache_path, load_jsonl
 from common.evaluate import auroc
 from common.io import RESULTS_ROOT
-from common.nli_matrix import QUESTIONS_PER_BATCH, compute_matrices, nli_cache_path, nli_settings, set_nli_cache_file
+from common.nli_matrix import (
+    QUESTIONS_PER_BATCH,
+    NliSettings,
+    compute_matrices,
+    nli_cache_path,
+    nli_settings,
+    set_nli_cache_file,
+)
 from common.sample_count import tied
 from common.semantic_scores import cluster_ids, scores_from_matrix
 import numpy as np
@@ -83,9 +90,15 @@ def benchmark_nli_matrices(rows: list[dict], data_file: Path) -> list[torch.Tens
     return [_se_common.get_matrix(row) for row in rows]
 
 
-def evaluate(matrices: list[torch.Tensor], rows: list[dict], correct: np.ndarray) -> dict:
-    """AUROC of every scored method, mean cluster count and the cluster ids."""
-    scores = [scores_from_matrix(m, r["samples"], r["samples_ll_mean"]) for m, r in zip(matrices, rows, strict=True)]
+def evaluate(matrices: list[torch.Tensor], rows: list[dict], correct: np.ndarray, settings: NliSettings) -> dict:
+    """AUROC of every scored method, mean cluster count and the cluster ids.
+
+    ``settings`` says how the matrices were built (NLI, or embeddings with their threshold).
+    """
+    scores = [
+        scores_from_matrix(m, r["samples"], r["samples_ll_mean"], settings=settings)
+        for m, r in zip(matrices, rows, strict=True)
+    ]
     result = {name: auroc(tied(np.array([s[name] for s in scores])), correct) for name in SCORED}
     clusters = [cluster_ids(m) for m in matrices]
     result["mean_clusters"] = float(np.mean([len(set(c)) for c in clusters]))
@@ -152,10 +165,12 @@ def main() -> None:
         _, seconds_embedding = embedding_matrices(clusterer, rows[: a.timing_questions], a.thresholds[0])
         seconds_nli = nli_seconds(rows[: a.timing_questions])
 
-        nli = evaluate(nli_matrices, rows, correct)
+        nli = evaluate(nli_matrices, rows, correct, nli_settings())
         embedding = {}
         for t in a.thresholds:
-            res = evaluate(embedding_matrices(clusterer, rows, t)[0], rows, correct)
+            res = evaluate(
+                embedding_matrices(clusterer, rows, t)[0], rows, correct, NliSettings(backend="embedding", threshold=t)
+            )
             res["same_as_nli"] = float(
                 np.mean([same_partition(x, y) for x, y in zip(res["clusters"], nli["clusters"], strict=True)])
             )

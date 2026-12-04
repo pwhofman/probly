@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from common.nli_matrix import GREEDY_INDEX, agreement
+from common.nli_matrix import GREEDY_INDEX, agreement, nli_settings
 from probly.representer.semantic_clustering.huggingface import NLI_LABELS
 
 if TYPE_CHECKING:
@@ -35,13 +35,14 @@ if TYPE_CHECKING:
     from common.nli_matrix import NliSettings
 
 
-def greedy_similarities(matrix: torch.Tensor, settings: NliSettings | None = None) -> list[float]:
+def greedy_similarities(matrix: torch.Tensor, settings: NliSettings) -> list[float]:
     """Similarity of the greedy answer to each sample, from one question matrix.
 
     Args:
         matrix: Question matrix of shape ``(K+1, K+1, 3)`` with NLI probabilities in probly's
             label order, greedy answer first.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         ``K`` values in ``[0, 1]``: the mean of the agreement greedy -> sample and sample -> greedy
@@ -61,12 +62,13 @@ def greedy_similarities(matrix: torch.Tensor, settings: NliSettings | None = Non
     return ((forward + backward) / 2).tolist()
 
 
-def inconsistency(matrix: torch.Tensor, settings: NliSettings | None = None) -> float:
+def inconsistency(matrix: torch.Tensor, settings: NliSettings) -> float:
     """One minus the mean similarity of the greedy answer to the samples (0 = all samples agree).
 
     Args:
         matrix: Question matrix as in :func:`greedy_similarities`.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         A value in ``[0, 1]``.
@@ -75,14 +77,15 @@ def inconsistency(matrix: torch.Tensor, settings: NliSettings | None = None) -> 
     return 1.0 - sum(similarities) / len(similarities)
 
 
-def cocoa(confidence_uncertainty: float, matrix: torch.Tensor, settings: NliSettings | None = None) -> float:
+def cocoa(confidence_uncertainty: float, matrix: torch.Tensor, settings: NliSettings) -> float:
     """CoCoA uncertainty of one question: confidence uncertainty times inconsistency.
 
     Args:
         confidence_uncertainty: Uncertainty of the greedy answer from a confidence method,
             non-negative (``-log P(answer)`` or ``1 - p(True)``).
         matrix: Question matrix as in :func:`greedy_similarities`.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         The hybrid uncertainty (higher = more uncertain).
@@ -130,7 +133,7 @@ def cocoa_record(
             if bad:
                 msg = "confidence ingredient failed"
                 raise ValueError(msg)  # noqa: TRY301 - one failure path for all reasons
-            uncertainty.append(cocoa(float(value), get_matrix(row)))
+            uncertainty.append(cocoa(float(value), get_matrix(row), nli_settings()))
             failed.append(False)
         except ValueError:
             uncertainty.append(1.0)

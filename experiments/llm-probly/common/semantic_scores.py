@@ -120,7 +120,8 @@ def scores_from_matrix(
     matrix: torch.Tensor,
     samples: Sequence[str],
     sample_log_likelihoods: Sequence[float] | None = None,
-    settings: NliSettings | None = None,
+    *,
+    settings: NliSettings,
 ) -> dict[str, float]:
     """All semantic scores of one question from its NLI matrix.
 
@@ -128,9 +129,9 @@ def scores_from_matrix(
         matrix: Question matrix ``(K+1, K+1, 3)`` (index 0 = the answer being judged).
         samples: The ``K`` sampled answers, same order as the matrix.
         sample_log_likelihoods: Optional; without them semantic entropy is NaN.
-        settings: Semantic setup the matrix was built with (NLI or embeddings); default: the
-            current ``nli_settings()``. The graph measures read the entailment probability under
-            NLI and the cosine similarity under embeddings.
+        settings: Semantic setup the matrix was built with (NLI or embeddings), e.g.
+            ``settings_of(clusterer)``. Required: the graph measures read the entailment
+            probability under NLI and the cosine similarity under embeddings.
 
     Returns:
         One float per name in :data:`SCORES`.
@@ -240,7 +241,7 @@ def semantic_scores_many(
         per_question = (time.perf_counter() - batch_start) / len(chunk)
         for offset, (row, matrix) in enumerate(zip(chunk, matrices, strict=True)):
             item = items[first + offset]
-            scores = scores_from_matrix(matrix, row["samples"], item.get("sample_log_likelihoods"), settings)
+            scores = scores_from_matrix(matrix, row["samples"], item.get("sample_log_likelihoods"), settings=settings)
             results.append({**scores, "clusters": cluster_ids(matrix), "seconds": per_question})
         done = len(results)
         elapsed = time.perf_counter() - start

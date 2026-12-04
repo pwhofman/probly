@@ -179,7 +179,7 @@ def set_nli_settings(
     return _settings
 
 
-def agreement(pairs: torch.Tensor, settings: NliSettings | None = None) -> torch.Tensor:
+def agreement(pairs: torch.Tensor, settings: NliSettings) -> torch.Tensor:
     """How strongly answers agree, from matrix entries: the channel graph measures and CoCoA read.
 
     - NLI backend: the entailment probability, as before.
@@ -192,12 +192,12 @@ def agreement(pairs: torch.Tensor, settings: NliSettings | None = None) -> torch
 
     Args:
         pairs: Matrix entries of shape ``(..., 3)`` in ``NLI_LABELS`` order.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         Float64 tensor of shape ``pairs.shape[:-1]`` with values in ``[0, 1]``.
     """
-    settings = settings or nli_settings()
     entail = pairs[..., NLI_LABELS.index("entailment")].double()
     if settings.backend != "embedding":
         return entail

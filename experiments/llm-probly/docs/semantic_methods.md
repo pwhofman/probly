@@ -159,8 +159,7 @@ Instead of the NLI model, the answers can be compared with sentence embeddings
 same meaning). It is about 26-33x faster than the deberta-large NLI model (measured on
 20 questions). On TriviaQA its AUROC was on par with NLI on Qwen 0.5B, where the threshold
 was chosen (SE 0.745 vs 0.744), and about 0.03 lower on the held-out Qwen 1.5B (SE 0.744 vs
-0.776, EigVal 0.759 vs 0.784) (`results/*/triviaqa_200/analysis/embedding_backend.md`; its graph
-measures predate the cosine fix, see "Problems found" below). The clusterer is
+0.776, EigVal 0.759 vs 0.784) (`results/*/triviaqa_200/analysis/embedding_backend.md`). The clusterer is
 `probly.representer.semantic_clustering.huggingface.HFEmbeddingSemanticClusterer`,
 a drop-in for the NLI clusterer:
 

@@ -136,3 +136,12 @@ def test_similarity_falls_from_identical_over_paraphrase_to_unrelated(backend):
     cocoa = greedy_similarities(matrix, settings)
     assert cocoa[1] > cocoa[2] > cocoa[3]
     assert cocoa[1] == pytest.approx(1.0)
+
+
+def test_reading_a_matrix_without_its_semantic_setup_is_an_error():
+    """The backend is never taken from a global default, so an embedding matrix cannot be read as NLI."""
+    matrix = nli_fake_matrix(["Paris", "Paris", "Lyon"])
+    with pytest.raises(TypeError):
+        similarity_matrix(matrix)  # ty: ignore[missing-argument]
+    with pytest.raises(TypeError):
+        greedy_similarities(matrix)  # ty: ignore[missing-argument]

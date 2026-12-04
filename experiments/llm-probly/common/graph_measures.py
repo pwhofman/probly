@@ -51,9 +51,7 @@ this did not happen in 200 noisy reruns of qwen0.5b/triviaqa_200.
 """
 
 
-def similarity_matrix(
-    matrix: torch.Tensor, self_similarity: float = 1.0, settings: NliSettings | None = None
-) -> np.ndarray:
+def similarity_matrix(matrix: torch.Tensor, self_similarity: float = 1.0, *, settings: NliSettings) -> np.ndarray:
     """Symmetric similarity of the sampled answers from a question's NLI matrix.
 
     ``W[i, j]`` is the mean of the agreement in both directions (``i`` with ``j`` and ``j`` with
@@ -64,7 +62,8 @@ def similarity_matrix(
         matrix: Question matrix ``(K+1, K+1, 3)`` in probly's label order;
             index 0 (the greedy answer) is dropped.
         self_similarity: Value put on the diagonal.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         Array of shape ``(K, K)``, symmetric, values in ``[0, 1]``.
@@ -164,20 +163,19 @@ def eccentricity(similarity: np.ndarray, threshold: float = ECCENTRICITY_THRESHO
     return round(float(np.linalg.norm(centred)), SPECTRAL_DECIMALS)
 
 
-def graph_scores(
-    matrix: torch.Tensor, self_similarity: float = 1.0, settings: NliSettings | None = None
-) -> dict[str, float]:
+def graph_scores(matrix: torch.Tensor, self_similarity: float = 1.0, *, settings: NliSettings) -> dict[str, float]:
     """All four graph measures of one question.
 
     Args:
         matrix: Question matrix ``(K+1, K+1, 3)`` in probly's label order.
         self_similarity: Diagonal of the similarity matrix, see :func:`similarity_matrix`.
-        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         ``{"num_semantic_sets", "eig_val_laplacian", "deg_mat", "eccentricity"}``.
     """
-    similarity = similarity_matrix(matrix, self_similarity, settings)
+    similarity = similarity_matrix(matrix, self_similarity, settings=settings)
     return {
         "num_semantic_sets": num_semantic_sets(HFGreedySemanticClusterer.cluster_nli_matrix(sample_block(matrix))),
         "eig_val_laplacian": eig_val_laplacian(similarity),

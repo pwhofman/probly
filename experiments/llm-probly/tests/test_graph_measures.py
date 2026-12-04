@@ -16,11 +16,13 @@ from common.graph_measures import (
     num_semantic_sets,
     similarity_matrix,
 )
-from common.nli_matrix import load_nli_cache, nli_cache_path, set_nli_cache_file, set_nli_settings
+from common.nli_matrix import NliSettings, load_nli_cache, nli_cache_path, set_nli_cache_file, set_nli_settings
 from methods import _graph_common, _se_common, deg_mat as deg_mat_plugin, eccentricity as eccentricity_plugin
 import numpy as np
 import pytest
 import torch
+
+NLI = NliSettings()  # the matrices in these tests are NLI matrices
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRADICTION, NEUTRAL, ENTAILMENT = 0, 1, 2  # probly's label order
@@ -49,10 +51,10 @@ def test_similarity_matrix_is_symmetric_entailment_mean_without_greedy():
     matrix[2, 1] = torch.tensor([0.2, 0.4, 0.4])  # sample 1 -> sample 0
     matrix[0, 1] = matrix[1, 0] = matrix[0, 2] = matrix[2, 0] = torch.tensor([1.0, 0.0, 0.0])  # greedy
 
-    w = similarity_matrix(matrix)
+    w = similarity_matrix(matrix, settings=NLI)
 
     np.testing.assert_allclose(w, [[1.0, 0.6], [0.6, 1.0]], atol=1e-6)
-    np.testing.assert_allclose(similarity_matrix(matrix, self_similarity=0.5).diagonal(), [0.5, 0.5])
+    np.testing.assert_allclose(similarity_matrix(matrix, self_similarity=0.5, settings=NLI).diagonal(), [0.5, 0.5])
 
 
 def test_laplacian_has_one_zero_eigenvalue_per_disconnected_group():
@@ -114,7 +116,7 @@ def test_num_semantic_sets_counts_distinct_ids():
 
 
 def test_graph_scores_from_an_nli_matrix():
-    scores = graph_scores(nli_from_groups([0, 0, 0, 1, 1]))  # greedy + samples in groups (0, 0, 1, 1)
+    scores = graph_scores(nli_from_groups([0, 0, 0, 1, 1]), settings=NLI)  # greedy + samples in groups (0, 0, 1, 1)
 
     assert scores["num_semantic_sets"] == 2.0
     assert scores["eig_val_laplacian"] == pytest.approx(2.0)
@@ -171,7 +173,7 @@ def test_plugins_read_the_persistent_nli_cache_without_nli_calls(monkeypatch):
     assert record["nli_pairs_per_question"] == 0.0
     assert record["nli"] == "deberta-large"
     cache = load_nli_cache(path)
-    assert record["uncertainty"][0] == pytest.approx(deg_mat(similarity_matrix(cache["matrices"][0])))
+    assert record["uncertainty"][0] == pytest.approx(deg_mat(similarity_matrix(cache["matrices"][0], settings=NLI)))
 
 
 def test_plugins_fall_back_to_computed_matrices_for_rows_without_a_cache(monkeypatch):

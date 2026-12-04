@@ -15,6 +15,8 @@ import pytest
 from scripts.hybrid_from_results import parse_run
 import torch
 
+NLI = NliSettings()  # the matrices in these tests are NLI matrices
+
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
@@ -35,11 +37,11 @@ def matrix_from_groups(groups: list[str]) -> torch.Tensor:
 def test_similarities_are_the_mean_of_both_directions():
     matrix = matrix_from_groups(["a", "a", "b"])
     matrix[0, 1] = torch.tensor([0.0, 0.5, 0.5])  # greedy -> sample 1 only half entailed
-    assert greedy_similarities(matrix) == pytest.approx([0.75, 0.0])
+    assert greedy_similarities(matrix, NLI) == pytest.approx([0.75, 0.0])
 
 
 def test_diagonal_nan_does_not_leak():
-    assert all(math.isfinite(s) for s in greedy_similarities(matrix_from_groups(["a", "a", "a"])))
+    assert all(math.isfinite(s) for s in greedy_similarities(matrix_from_groups(["a", "a", "a"]), NLI))
 
 
 @pytest.mark.parametrize(
@@ -51,27 +53,27 @@ def test_diagonal_nan_does_not_leak():
     ],
 )
 def test_inconsistency(groups, expected):
-    assert inconsistency(matrix_from_groups(groups)) == pytest.approx(expected)
+    assert inconsistency(matrix_from_groups(groups), NLI) == pytest.approx(expected)
 
 
 def test_cocoa_multiplies_confidence_and_inconsistency():
     matrix = matrix_from_groups(["a", "a", "b", "a", "c"])
-    assert cocoa(0.8, matrix) == pytest.approx(0.4)
-    assert cocoa(0.0, matrix) == 0.0  # fully confident answer
-    assert cocoa(2.0, matrix_from_groups(["a", "a", "a"])) == 0.0  # samples all agree
+    assert cocoa(0.8, matrix, NLI) == pytest.approx(0.4)
+    assert cocoa(0.0, matrix, NLI) == 0.0  # fully confident answer
+    assert cocoa(2.0, matrix_from_groups(["a", "a", "a"]), NLI) == 0.0  # samples all agree
 
 
 @pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf")])
 def test_cocoa_rejects_invalid_confidence(value):
     with pytest.raises(ValueError, match="confidence_uncertainty"):
-        cocoa(value, matrix_from_groups(["a", "a"]))
+        cocoa(value, matrix_from_groups(["a", "a"]), NLI)
 
 
 def test_matrix_without_samples_is_rejected():
     with pytest.raises(ValueError, match="no samples"):
-        greedy_similarities(torch.zeros((1, 1, 3)))
+        greedy_similarities(torch.zeros((1, 1, 3)), NLI)
     with pytest.raises(ValueError, match="matrix"):
-        greedy_similarities(torch.zeros((2, 3, 3)))
+        greedy_similarities(torch.zeros((2, 3, 3)), NLI)
 
 
 def test_record_marks_failed_ingredient_and_checks_ids():
