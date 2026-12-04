@@ -85,3 +85,9 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 |---|---|---|---|
 | 3 Dec | Support level 0-3 per method-model pair from automated checks only (`common/support.py`); every check is pass, fail or pending; the level counts passes only, the bracketed ceiling shows what pending checks hold back; README claim and report section are generated from it. | A level is a claim; "not implemented yet" must neither downgrade a full run silently nor count as validated (plan 4.5). | PR 3, [support.md](support.md) |
 | 3 Dec | Checks that need a model are recorded in `results/validation/<model>.json` (`record_check`); the existing sanity runs count as records. Semantic-model probe checks are LLM-independent: one shared file `semantic_models.json`, looked up with the tag each score record stores in `"nli"` (review #144). Log-prob agreement applies to every method that reads log-probs (not only the baselines); MMLU labels count as checked (exact letter). | One file format lets every person add their check without touching support.py; a method that reads log-probs depends on them as much as a baseline does. | PR 3 |
+
+## Model order and labels
+
+| date | decision | why | where |
+|---|---|---|---|
+| 4 Dec | `MODEL_ORDER` (common/summary.py) and `SIZE_LABEL` (scripts/plot_results.py) come from the model registry (#141): the main family (Qwen2.5) first, then the others in registry order. | They were hand-written and out of date (`smollm135m` instead of `smollm2`, no label for `smollm2-1.7b`); new families need no code change. | model-order PR |
