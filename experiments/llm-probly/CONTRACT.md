@@ -113,5 +113,7 @@ Rules: fields are only added in a new `schema_version`; missing or unknown field
 `results/validation/<model>.json` holds the outcome of checks that need a model run, for the
 support levels (`common/support.py`, `docs/support.md`):
 `{"model": "qwen0.5b", "checks": {"<name>": {"passed": true, "value": 3e-05, "source": "...", "date": "2026-12-03"}}}`.
-Names: `logprob_agreement`, `semantic_probe:<semantic tag>`, `label_check:<dataset>`,
-`sanity_auroc:<method>`. Write them with `common.support.record_check`.
+Names: `logprob_agreement`, `label_check:<dataset>`, `sanity_auroc:<method>`. Write them with
+`common.support.record_check`. The probe checks of the semantic models are shared by every LLM:
+`results/validation/semantic_models.json`, names `semantic_probe:<tag>` with the tag of the score
+record's `"nli"` field, written with `common.support.record_semantic_probe`.

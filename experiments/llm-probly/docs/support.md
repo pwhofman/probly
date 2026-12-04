@@ -28,7 +28,7 @@ Correctness checks of level 2 (section 4.5 of the 6-day plan):
 | `p_true_zeroshot`, `p_true_brainstorm`, `cocoa_p_true` | mean coverage P(A)+P(B) >= 0.9 | the result file |
 | same | sanity AUROC > 0.8 (`common/sanity.py`) | `results/sanity/<method>_<model>.json` or a record |
 | `p_true_empirical`, `verbalized_2s` | parse rate >= 0.95 | the result file (`parsed_fraction`, else 1 - failed share) |
-| every method that uses the semantic model | its probe checks (`semantic_probe:<tag>`) | a record |
+| every method that uses the semantic model | the probe checks of the semantic model the record names in `"nli"` (`semantic_probe:<tag>`) | the shared record file |
 | every method that reads token log-probs or the full distribution | raw and teacher-forced log-probs agree within 1e-4 (`logprob_agreement`) | a record |
 | a method with none of these (`lexical_similarity`, `dummy_random`) | none defined yet | stays pending |
 
@@ -51,17 +51,20 @@ exists, an older cache turns its pending check into a failure ("rescore the cach
 
 ## Recording a check
 
-Checks that need a model run write their outcome into `results/validation/<model>.json`:
+Checks that need a model run write their outcome into `results/validation/<model>.json`. The
+probe checks of a semantic model do not depend on the LLM, so they go into one shared file,
+`results/validation/semantic_models.json`, keyed by the semantic tag that score records store
+in `"nli"` (`deberta-large`, `embedding-all-mpnet-base-v2@0.9`, ...):
 
 ```python
-from common.support import record_check
+from common.support import record_check, record_semantic_probe
 
 record_check("qwen0.5b", "logprob_agreement", passed=True, value=3e-5, source="scripts/rescore.py")
-record_check("qwen0.5b", "semantic_probe:deberta-large", passed=True, source="common/semantic_checks.py")
 record_check("qwen0.5b", "label_check:triviaqa", passed=True, value=0.025, source="docs/data_and_labelling.md")
+record_semantic_probe("deberta-large", passed=True, source="common/semantic_checks.py")
 ```
 
-The file holds `{"model": ..., "checks": {name: {"passed", "value", "source", "date"}}}`; a
+Each file holds `{"model": ..., "checks": {name: {"passed", "value", "source", "date"}}}`; a
 later record with the same name replaces the earlier one. A recorded `sanity_auroc:<method>`
 wins over the file in `results/sanity/`.
 

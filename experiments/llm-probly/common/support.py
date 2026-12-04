@@ -18,10 +18,11 @@ cannot be made yet (the check does not exist, or nobody has recorded it), which
 is not a failure: the pair stays at the level below and the report says
 "validation pending" instead of downgrading or over-claiming it.
 
-Checks that need a model (sanity AUROC, NLI probes, log-prob agreement, label
-checks) are written by whoever runs them into ``results/validation/<model>.json``
-with :func:`record_check`; the sanity runs in ``results/sanity/`` count as records
-too.
+Checks that need a model (sanity AUROC, log-prob agreement, label checks) are
+written by whoever runs them into ``results/validation/<model>.json`` with
+:func:`record_check`; the sanity runs in ``results/sanity/`` count as records too.
+The probe checks of a semantic model do not depend on the LLM, so they live in one
+shared file, ``results/validation/semantic_models.json`` (:func:`record_semantic_probe`).
 """
 
 from __future__ import annotations
@@ -118,6 +119,10 @@ class PairSupport:
 # ----- validation records ---------------------------------------------------------------------
 
 
+SEMANTIC_MODELS = "semantic_models"
+"""Name of the shared record file of the semantic models (``results/validation/semantic_models.json``)."""
+
+
 def validation_path(model: str) -> Path:
     """File with the recorded checks of a model: ``results/validation/<model>.json``."""
     return io.RESULTS_ROOT / "validation" / f"{model}.json"
@@ -158,6 +163,22 @@ def record_check(model: str, name: str, *, passed: bool, value: float | None = N
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"model": model, "checks": checks}, indent=2, sort_keys=True) + "\n")
     return path
+
+
+def record_semantic_probe(tag: str, *, passed: bool, value: float | None = None, source: str = "") -> Path:
+    """Record the probe checks of a semantic model, for every LLM at once.
+
+    Args:
+        tag: The semantic setup's tag, as in a score record's ``"nli"`` field
+            (e.g. ``deberta-large``, ``embedding-all-mpnet-base-v2@0.9``).
+        passed: Whether the probe checks passed.
+        value: The measured number, if there is one.
+        source: Script that made the check.
+
+    Returns:
+        The file the record was written to.
+    """
+    return record_check(SEMANTIC_MODELS, f"semantic_probe:{tag}", passed=passed, value=value, source=source)
 
 
 def _recorded(records: dict[str, dict[str, Any]], name: str, why_missing: str) -> Check:
@@ -236,19 +257,26 @@ def _parse_rate(record: dict[str, Any]) -> Check:
     return Check("parse_rate", "pass" if rate >= MIN_PARSE_RATE else "fail", f"{rate:.3f}, needs >= {MIN_PARSE_RATE}")
 
 
+def _semantic_probe(record: dict[str, Any]) -> Check:
+    """Probe checks of the semantic model the record was computed with (its ``"nli"`` tag)."""
+    tag = record.get("nli")
+    if not isinstance(tag, str):
+        return Check("semantic_probe", "pending", "the record does not say which semantic model it used")
+    return _recorded(load_records(SEMANTIC_MODELS), f"semantic_probe:{tag}", f"probe checks of {tag} not recorded")
+
+
 PROBABILITY_P_TRUE = ("p_true_zeroshot", "p_true_brainstorm", "cocoa_p_true")
 PARSED = ("p_true_empirical", "verbalized_2s")
 
 
-def level2_checks(
-    method: str, record: dict[str, Any], records: dict[str, dict[str, Any]], semantic_tag: str
-) -> list[Check]:
+def level2_checks(method: str, record: dict[str, Any], records: dict[str, dict[str, Any]]) -> list[Check]:
     """Level 2: the correctness checks of the method on this model (section 4.5 of the plan).
 
     - p(True) (``p_true_zeroshot``, ``p_true_brainstorm``, ``cocoa_p_true``): coverage >= 0.9 and
       sanity AUROC > 0.8;
     - ``p_true_empirical``, ``verbalized_2s``: parse rate >= 0.95;
-    - methods that use the semantic model: its probe checks (``semantic_probe:<tag>``);
+    - methods that use the semantic model: its probe checks (``semantic_probe:<tag>``, with the tag
+      the record stores in ``"nli"``, looked up in the shared file of the semantic models);
     - methods that read token log-probabilities or the full distribution: raw and teacher-forced
       log-probs agree within 1e-4 (``logprob_agreement``);
     - a method without any of these has no correctness check yet, so it stays pending.
@@ -257,7 +285,6 @@ def level2_checks(
         method: Method name.
         record: Its score record.
         records: The model's recorded checks.
-        semantic_tag: Tag of the semantic setup of the run.
 
     Returns:
         The checks.
@@ -269,7 +296,7 @@ def level2_checks(
     if method in PARSED:
         checks.append(_parse_rate(record))
     if spec is not None and spec.uses_nli:
-        checks.append(_recorded(records, f"semantic_probe:{semantic_tag}", "semantic probe checks not recorded"))
+        checks.append(_semantic_probe(record))
     if spec is not None and spec.requires & {Signal.TOKEN_LOGPROBS, Signal.FULL_DISTRIBUTION}:
         checks.append(_recorded(records, "logprob_agreement", "raw vs teacher-forced log-probs not recorded"))
     if not checks:
@@ -317,14 +344,13 @@ def parse_folder(run: str) -> tuple[str, int, str]:
     return "_".join(parts[:i]), int(parts[i]), "_".join(parts[i + 1 :])
 
 
-def pair_support(model: str, run: str, method: str, semantic_tag: str = "deberta-large") -> PairSupport:
+def pair_support(model: str, run: str, method: str) -> PairSupport:
     """Support level of one method on one run.
 
     Args:
         model: Short model name.
-        run: Results folder below the model, e.g. ``triviaqa_200``.
+        run: Results folder below the model, e.g. ``triviaqa_200`` or ``triviaqa_200_embedding``.
         method: Method name.
-        semantic_tag: Tag of the run's semantic setup (default: the default NLI setup).
 
     Returns:
         The level with the checks behind it.
@@ -348,7 +374,7 @@ def pair_support(model: str, run: str, method: str, semantic_tag: str = "deberta
     n_questions = len(record["ids"])
     support.checks = {
         1: level1_checks(record, n_questions, meta),
-        2: level2_checks(method, record, records, semantic_tag),
+        2: level2_checks(method, record, records),
         3: level3_checks(method, n_questions, dataset, folder, records),
     }
     for level in (1, 2, 3):

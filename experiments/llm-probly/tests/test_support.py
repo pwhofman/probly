@@ -141,13 +141,24 @@ def test_parse_rate_from_parsed_fraction_or_failed(world):
     assert [c.status for c in verbalized] == ["pass"]
 
 
-def test_semantic_methods_need_the_probe_record(world):
+def test_semantic_methods_need_the_probe_record_of_their_own_semantic_model(world):
+    run = make_run(world, n=20, version=3)
+    write_result(world, run, "num_semantic_sets", 20, nli="embedding-all-mpnet-base-v2@0.9")
+    names = [c.name for c in support.pair_support(MODEL, run, "num_semantic_sets").checks[2]]
+    assert names == ["semantic_probe:embedding-all-mpnet-base-v2@0.9"]  # review #144: not deberta-large
+
+    support.record_semantic_probe("deberta-large", passed=True, source="test")  # another semantic model
+    assert support.pair_support(MODEL, run, "num_semantic_sets").level == 1
+    path = support.record_semantic_probe("embedding-all-mpnet-base-v2@0.9", passed=True, source="test")
+    assert path.name == "semantic_models.json"  # one shared file for every LLM
+    assert support.pair_support(MODEL, run, "num_semantic_sets").level == 2
+
+
+def test_semantic_record_without_a_tag_stays_pending(world):
     run = make_run(world, n=20, version=3)
     write_result(world, run, "num_semantic_sets", 20)
-    names = [c.name for c in support.pair_support(MODEL, run, "num_semantic_sets").checks[2]]
-    assert names == ["semantic_probe:deberta-large"]
-    support.record_check(MODEL, "semantic_probe:deberta-large", passed=True)
-    assert support.pair_support(MODEL, run, "num_semantic_sets").level == 2
+    (check,) = support.pair_support(MODEL, run, "num_semantic_sets").checks[2]
+    assert (check.name, check.status) == ("semantic_probe", "pending")
 
 
 def test_method_without_a_check_stays_pending(world):
