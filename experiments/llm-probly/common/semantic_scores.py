@@ -29,8 +29,15 @@ from typing import TYPE_CHECKING, Any
 from methods.lexical_similarity import lexical_uncertainty
 
 from common.graph_measures import graph_scores
-from common.nli_matrix import QUESTIONS_PER_BATCH, compute_matrices, nli_settings, sample_block, se_and_dse
-from probly.representer.semantic_clustering.huggingface import HFGreedySemanticClusterer
+from common.nli_matrix import (
+    QUESTIONS_PER_BATCH,
+    NliSettings,
+    compute_matrices,
+    nli_settings,
+    sample_block,
+    se_and_dse,
+)
+from probly.representer.semantic_clustering.huggingface import HFEmbeddingSemanticClusterer, HFGreedySemanticClusterer
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -113,6 +120,8 @@ def scores_from_matrix(
     matrix: torch.Tensor,
     samples: Sequence[str],
     sample_log_likelihoods: Sequence[float] | None = None,
+    *,
+    settings: NliSettings,
 ) -> dict[str, float]:
     """All semantic scores of one question from its NLI matrix.
 
@@ -120,6 +129,9 @@ def scores_from_matrix(
         matrix: Question matrix ``(K+1, K+1, 3)`` (index 0 = the answer being judged).
         samples: The ``K`` sampled answers, same order as the matrix.
         sample_log_likelihoods: Optional; without them semantic entropy is NaN.
+        settings: Semantic setup the matrix was built with (NLI or embeddings), e.g.
+            ``settings_of(clusterer)``. Required: the graph measures read the entailment
+            probability under NLI and the cosine similarity under embeddings.
 
     Returns:
         One float per name in :data:`SCORES`.
@@ -133,8 +145,15 @@ def scores_from_matrix(
         "semantic_entropy": float(se),
         "discrete_semantic_entropy": float(dse),
         "lexical_similarity": lexical_uncertainty(samples),
-        **graph_scores(matrix),
+        **graph_scores(matrix, settings=settings),
     }
+
+
+def settings_of(clusterer: HFSemanticClusterer) -> NliSettings:
+    """Semantic setup of a clusterer, as far as reading its matrices depends on it (backend, threshold)."""
+    if isinstance(clusterer, HFEmbeddingSemanticClusterer):
+        return NliSettings(backend="embedding", threshold=clusterer.threshold)
+    return NliSettings()
 
 
 def cluster_ids(matrix: torch.Tensor) -> list[int]:
@@ -212,6 +231,7 @@ def semantic_scores_many(
         rows.append({"question": question, "greedy_answer": item.get("answer") or samples[0], "samples": samples})
 
     nli = clusterer or default_clusterer()
+    settings = settings_of(nli)
     results: list[dict] = []
     start = time.perf_counter()
     for first in range(0, len(rows), log_every):
@@ -221,7 +241,7 @@ def semantic_scores_many(
         per_question = (time.perf_counter() - batch_start) / len(chunk)
         for offset, (row, matrix) in enumerate(zip(chunk, matrices, strict=True)):
             item = items[first + offset]
-            scores = scores_from_matrix(matrix, row["samples"], item.get("sample_log_likelihoods"))
+            scores = scores_from_matrix(matrix, row["samples"], item.get("sample_log_likelihoods"), settings=settings)
             results.append({**scores, "clusters": cluster_ids(matrix), "seconds": per_question})
         done = len(results)
         elapsed = time.perf_counter() - start

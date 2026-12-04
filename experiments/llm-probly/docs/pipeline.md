@@ -18,6 +18,7 @@
 | `compare`, `plot` | methods x models table and plots (`scripts/compare_models.py`, `scripts/plot_results.py`) |
 | `check-prefix --model m --small 200 --large 1000` | the first rows of a larger cache are the smaller cache |
 | `diff`, `compare-methods` | paired bootstrap between two methods / between every pair of several methods |
+| `support [--explain model:method] [--readme]` | support level 0-3 of every method-model pair ([support.md](support.md)) |
 
 `python -m scripts.<name>` still works the same.
 

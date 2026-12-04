@@ -14,16 +14,17 @@ of the K samples. A confident answer that the samples contradict, and an answer 
 samples repeat but the model finds unlikely, both get a high score.
 
 The similarity is read from the shared per-question NLI matrix (or its cache), so a hybrid score
-needs no extra NLI call: ``s(a, b)`` is the mean of the entailment probabilities ``a -> b``
-and ``b -> a``. The paper uses a cross-encoder similarity instead; NLI entailment keeps the
-score on the matrix every semantic method already reads.
+needs no extra NLI call: ``s(a, b)`` is the mean of the agreement ``a -> b`` and ``b -> a``
+(``common.nli_matrix.agreement``): the entailment probability under NLI and the cosine similarity
+under the embedding backend. The paper uses a cross-encoder similarity instead; reading the
+matrix keeps the score on what every semantic method already reads.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from common.nli_matrix import GREEDY_INDEX
+from common.nli_matrix import GREEDY_INDEX, agreement, nli_settings
 from probly.representer.semantic_clustering.huggingface import NLI_LABELS
 
 if TYPE_CHECKING:
@@ -31,19 +32,21 @@ if TYPE_CHECKING:
 
     import torch
 
-ENTAILMENT = NLI_LABELS.index("entailment")
+    from common.nli_matrix import NliSettings
 
 
-def greedy_similarities(matrix: torch.Tensor) -> list[float]:
+def greedy_similarities(matrix: torch.Tensor, settings: NliSettings) -> list[float]:
     """Similarity of the greedy answer to each sample, from one question matrix.
 
     Args:
         matrix: Question matrix of shape ``(K+1, K+1, 3)`` with NLI probabilities in probly's
             label order, greedy answer first.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
-        ``K`` values in ``[0, 1]``: the mean of the entailment probabilities greedy -> sample
-        and sample -> greedy.
+        ``K`` values in ``[0, 1]``: the mean of the agreement greedy -> sample and sample -> greedy
+        (entailment under NLI, cosine under embeddings, see ``common.nli_matrix.agreement``).
 
     Raises:
         ValueError: If the matrix has no samples or the wrong shape.
@@ -54,31 +57,35 @@ def greedy_similarities(matrix: torch.Tensor) -> list[float]:
     if matrix.shape[0] < 2:
         msg = "the matrix has no samples (only the greedy answer)."
         raise ValueError(msg)
-    forward = matrix[GREEDY_INDEX, GREEDY_INDEX + 1 :, ENTAILMENT]
-    backward = matrix[GREEDY_INDEX + 1 :, GREEDY_INDEX, ENTAILMENT]
+    forward = agreement(matrix[GREEDY_INDEX, GREEDY_INDEX + 1 :], settings)
+    backward = agreement(matrix[GREEDY_INDEX + 1 :, GREEDY_INDEX], settings)
     return ((forward + backward) / 2).tolist()
 
 
-def inconsistency(matrix: torch.Tensor) -> float:
+def inconsistency(matrix: torch.Tensor, settings: NliSettings) -> float:
     """One minus the mean similarity of the greedy answer to the samples (0 = all samples agree).
 
     Args:
         matrix: Question matrix as in :func:`greedy_similarities`.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         A value in ``[0, 1]``.
     """
-    similarities = greedy_similarities(matrix)
+    similarities = greedy_similarities(matrix, settings)
     return 1.0 - sum(similarities) / len(similarities)
 
 
-def cocoa(confidence_uncertainty: float, matrix: torch.Tensor) -> float:
+def cocoa(confidence_uncertainty: float, matrix: torch.Tensor, settings: NliSettings) -> float:
     """CoCoA uncertainty of one question: confidence uncertainty times inconsistency.
 
     Args:
         confidence_uncertainty: Uncertainty of the greedy answer from a confidence method,
             non-negative (``-log P(answer)`` or ``1 - p(True)``).
         matrix: Question matrix as in :func:`greedy_similarities`.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         The hybrid uncertainty (higher = more uncertain).
@@ -89,7 +96,7 @@ def cocoa(confidence_uncertainty: float, matrix: torch.Tensor) -> float:
     if not confidence_uncertainty >= 0.0 or confidence_uncertainty == float("inf"):
         msg = f"confidence_uncertainty must be finite and >= 0, got {confidence_uncertainty}."
         raise ValueError(msg)
-    return confidence_uncertainty * inconsistency(matrix)
+    return confidence_uncertainty * inconsistency(matrix, settings)
 
 
 def cocoa_record(
@@ -126,7 +133,7 @@ def cocoa_record(
             if bad:
                 msg = "confidence ingredient failed"
                 raise ValueError(msg)  # noqa: TRY301 - one failure path for all reasons
-            uncertainty.append(cocoa(float(value), get_matrix(row)))
+            uncertainty.append(cocoa(float(value), get_matrix(row), nli_settings()))
             failed.append(False)
         except ValueError:
             uncertainty.append(1.0)

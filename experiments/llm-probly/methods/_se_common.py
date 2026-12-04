@@ -24,6 +24,7 @@ the cache). So that the cost of the NLI step is not lost, every record also has
 
 from __future__ import annotations
 
+import math
 import time
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ from common.nli_matrix import (
     save_nli_cache,
     se_and_dse,
 )
+from common.semantic_checks import check_matrix, check_semantic_model
 
 from probly.representer.semantic_clustering.huggingface import HFEmbeddingSemanticClusterer, HFGreedySemanticClusterer
 
@@ -61,16 +63,24 @@ nli_pairs_scored = 0
 
 
 def get_clusterer() -> HFGreedySemanticClusterer:
-    """Load the clusterer of the current settings once per process (NLI model or embeddings)."""
+    """Load the clusterer of the current settings once per process (NLI model or embeddings).
+
+    A newly loaded model goes through ``common.semantic_checks.check_semantic_model`` (label mapping
+    and probe pairs for NLI, unit-length embeddings for the embedding backend) before it is used.
+
+    Raises:
+        SemanticModelError: If the model fails a check (``common/semantic_checks.py``).
+    """
     settings = nli_settings()
     name = settings.hf_name
     if name not in _clusterers:
         if settings.backend == "embedding":
-            _clusterers[name] = HFEmbeddingSemanticClusterer.from_model_name(name, threshold=settings.threshold)
+            loaded = HFEmbeddingSemanticClusterer.from_model_name(name, threshold=settings.threshold)
         else:
-            clusterer = HFGreedySemanticClusterer.from_model_name(name)
-            clusterer.model.to(pick_device())
-            _clusterers[name] = clusterer
+            loaded = HFGreedySemanticClusterer.from_model_name(name)
+            loaded.model.to(pick_device())
+        check_semantic_model(loaded, name)  # raises SemanticModelError; a rejected model is not kept
+        _clusterers[name] = loaded
     clusterer = _clusterers[name]
     if isinstance(clusterer, HFEmbeddingSemanticClusterer):  # one loaded model serves every threshold
         clusterer.threshold = settings.threshold
@@ -94,6 +104,10 @@ def prepare_matrices(rows: list[dict]) -> None:
 
     Missing matrices are computed ``QUESTIONS_PER_BATCH`` questions per model batch. If a cache
     file is set and anything was computed, the file is rewritten with the old and new entries.
+    Every matrix, read from the cache or computed, goes through ``check_matrix``.
+
+    Raises:
+        SemanticModelError: If a matrix has the wrong shape or is not a probability per pair.
     """
     global nli_pairs_scored  # noqa: PLW0603
     path = nli_cache_file()
@@ -102,6 +116,7 @@ def prepare_matrices(rows: list[dict]) -> None:
         key = matrix_key(row)
         cached = entries.get(row["id"]) if path is not None else None
         if key not in _matrices and cached is not None and cached[0] == key:
+            check_matrix(cached[1])  # cheap; cache files written before the checks existed are covered too
             _matrices[key] = cached[1]
             _nli_seconds[key] = cached_nli_seconds(path) if path is not None else 0.0
 
@@ -115,6 +130,7 @@ def prepare_matrices(rows: list[dict]) -> None:
         )
         seconds = (time.time() - t0) / len(chunk)
         for (key, row), matrix in zip(chunk, matrices, strict=True):
+            check_matrix(matrix)  # shape and probabilities, before the matrix is kept or cached
             _matrices[key] = matrix
             _nli_seconds[key] = seconds
             nli_pairs_scored += nli_pair_count(row)
@@ -151,14 +167,58 @@ def get_matrix(row: dict) -> torch.Tensor:
     return _matrices[matrix_key(row)]
 
 
+class MissingLikelihoodsError(ValueError):
+    """A row has no usable sample likelihoods, so semantic entropy cannot be computed."""
+
+
+def sample_likelihoods(row: dict) -> list[float]:
+    """The mean token log-likelihood of every sample of a row.
+
+    Raises:
+        MissingLikelihoodsError: If they are missing (text-only caches store ``None``), have the
+            wrong length, or are not finite.
+    """
+    values = row.get("samples_ll_mean")
+    if values is None:
+        msg = "the row has no sample likelihoods (text-only cache)."
+        raise MissingLikelihoodsError(msg)
+    values = [float(v) if v is not None else math.nan for v in values]
+    if len(values) != len(row["samples"]) or not all(math.isfinite(v) for v in values):
+        msg = f"the row needs one finite likelihood per sample, got {values}."
+        raise MissingLikelihoodsError(msg)
+    return values
+
+
 def compute_se_and_dse(row: dict) -> tuple[float, float]:
-    """Semantic entropy and discrete semantic entropy of one question."""
-    return se_and_dse(get_matrix(row), row["samples_ll_mean"])
+    """Semantic entropy and discrete semantic entropy of one question.
+
+    Raises:
+        MissingLikelihoodsError: If the row has no usable likelihoods (see :func:`compute_dse`).
+    """
+    return se_and_dse(get_matrix(row), sample_likelihoods(row))
+
+
+def compute_se(row: dict) -> float:
+    """Semantic entropy of one question; it weights the clusters by the sample likelihoods.
+
+    Raises:
+        MissingLikelihoodsError: If the row has no usable likelihoods, so the record marks the
+            question ``failed`` (never NaN).
+    """
+    return compute_se_and_dse(row)[0]
+
+
+def compute_dse(row: dict) -> float:
+    """Discrete semantic entropy of one question: every sample counts equally.
+
+    It only counts the clusters, so it also works on text-only rows without likelihoods.
+    """
+    return se_and_dse(get_matrix(row), [0.0] * len(row["samples"]))[1]
 
 
 def score_rows(rows: list[dict], name: str, which: int) -> dict:
     """Score record for SE (``which=0``) or discrete SE (``which=1``), see CONTRACT.md."""
-    return score_rows_with(rows, name, lambda row: compute_se_and_dse(row)[which])
+    return score_rows_with(rows, name, compute_se if which == 0 else compute_dse)
 
 
 def score_rows_with(rows: list[dict], name: str, measure: Callable[[dict], float]) -> dict:

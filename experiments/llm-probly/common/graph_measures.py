@@ -10,7 +10,9 @@ following LM-Polygraph's estimators (``NumSemSets``, ``EigValLaplacian``,
 uncertain.
 
 All four read the shared per-question NLI matrix, so they need no extra NLI
-call. Differences to LM-Polygraph:
+call. The edge weight is the entailment probability under NLI and the cosine
+similarity under the embedding backend (``common.nli_matrix.agreement``).
+Differences to LM-Polygraph:
 
 - Number of semantic sets counts the clusters of probly's greedy clusterer
   (the clusters semantic entropy uses) instead of a second clustering rule.
@@ -27,13 +29,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from common.nli_matrix import sample_block
-from probly.representer.semantic_clustering.huggingface import NLI_LABELS, HFGreedySemanticClusterer
+from common.nli_matrix import agreement, sample_block
+from probly.representer.semantic_clustering.huggingface import HFGreedySemanticClusterer
 
 if TYPE_CHECKING:
     import torch
 
-ENTAILMENT = NLI_LABELS.index("entailment")
+    from common.nli_matrix import NliSettings
+
 ECCENTRICITY_THRESHOLD = 0.9
 """Eigenvalues of the Laplacian below this value give the embedding of Eccentricity (LM-Polygraph default)."""
 SPECTRAL_DECIMALS = 9
@@ -48,23 +51,25 @@ this did not happen in 200 noisy reruns of qwen0.5b/triviaqa_200.
 """
 
 
-def similarity_matrix(matrix: torch.Tensor, self_similarity: float = 1.0) -> np.ndarray:
+def similarity_matrix(matrix: torch.Tensor, self_similarity: float = 1.0, *, settings: NliSettings) -> np.ndarray:
     """Symmetric similarity of the sampled answers from a question's NLI matrix.
 
-    ``W[i, j]`` is the mean of the entailment probabilities in both directions
-    (``i`` entails ``j`` and ``j`` entails ``i``), as LM-Polygraph's
-    ``affinity="entail"``.
+    ``W[i, j]`` is the mean of the agreement in both directions (``i`` with ``j`` and ``j`` with
+    ``i``), see :func:`common.nli_matrix.agreement`: the entailment probability under NLI, as
+    LM-Polygraph's ``affinity="entail"``, and the cosine similarity under the embedding backend.
 
     Args:
         matrix: Question matrix ``(K+1, K+1, 3)`` in probly's label order;
             index 0 (the greedy answer) is dropped.
         self_similarity: Value put on the diagonal.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         Array of shape ``(K, K)``, symmetric, values in ``[0, 1]``.
     """
-    entail = sample_block(matrix)[..., ENTAILMENT].numpy().astype(np.float64)
-    similarity = (entail + entail.T) / 2
+    agree = agreement(sample_block(matrix), settings).numpy()
+    similarity = (agree + agree.T) / 2
     np.fill_diagonal(similarity, self_similarity)
     return similarity
 
@@ -158,17 +163,19 @@ def eccentricity(similarity: np.ndarray, threshold: float = ECCENTRICITY_THRESHO
     return round(float(np.linalg.norm(centred)), SPECTRAL_DECIMALS)
 
 
-def graph_scores(matrix: torch.Tensor, self_similarity: float = 1.0) -> dict[str, float]:
+def graph_scores(matrix: torch.Tensor, self_similarity: float = 1.0, *, settings: NliSettings) -> dict[str, float]:
     """All four graph measures of one question.
 
     Args:
         matrix: Question matrix ``(K+1, K+1, 3)`` in probly's label order.
         self_similarity: Diagonal of the similarity matrix, see :func:`similarity_matrix`.
+        settings: Semantic setup the matrix was built with (backend, threshold). Required, so an
+            embedding matrix is never read as NLI by accident; the plugins pass ``nli_settings()``.
 
     Returns:
         ``{"num_semantic_sets", "eig_val_laplacian", "deg_mat", "eccentricity"}``.
     """
-    similarity = similarity_matrix(matrix, self_similarity)
+    similarity = similarity_matrix(matrix, self_similarity, settings=settings)
     return {
         "num_semantic_sets": num_semantic_sets(HFGreedySemanticClusterer.cluster_nli_matrix(sample_block(matrix))),
         "eig_val_laplacian": eig_val_laplacian(similarity),

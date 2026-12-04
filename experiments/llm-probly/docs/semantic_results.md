@@ -50,14 +50,14 @@ LM-Polygraph graph measures; "embedding" is the cheap backend (`--semantic-backe
 | model | data | backend | SE | discrete SE | NumSemSets | EigVal | DegMat | Eccentricity |
 |---|---|---|---|---|---|---|---|---|
 | 0.5B | TriviaQA-200 | NLI | 0.744 | 0.751 | 0.759 | 0.758 | 0.751 | 0.753 |
-| 0.5B | TriviaQA-200 | embedding | 0.745 | 0.755 | 0.763 | 0.774 | 0.762 | 0.751 |
+| 0.5B | TriviaQA-200 | embedding | 0.745 | 0.755 | 0.763 | 0.782 | 0.779 | 0.762 |
 | 0.5B | TriviaQA-1000 | NLI | 0.730 | 0.732 | 0.735 | **0.752** | 0.743 | 0.710 |
-| 0.5B | TriviaQA-1000 | embedding | 0.724 | 0.728 | 0.727 | 0.724 | 0.720 | 0.709 |
+| 0.5B | TriviaQA-1000 | embedding | 0.724 | 0.728 | 0.727 | 0.725 | 0.730 | 0.689 |
 | 0.5B | MMLU-200 | NLI | 0.504 | 0.517 | 0.533 | 0.520 | 0.503 | 0.524 |
 | 1.5B | TriviaQA-200 | NLI | 0.776 | 0.779 | 0.775 | 0.784 | 0.779 | 0.746 |
-| 1.5B | TriviaQA-200 | embedding | 0.744 | 0.749 | 0.748 | 0.752 | 0.751 | 0.732 |
+| 1.5B | TriviaQA-200 | embedding | 0.744 | 0.749 | 0.748 | 0.759 | 0.760 | 0.742 |
 | 1.5B | TriviaQA-1000 | NLI | 0.772 | 0.775 | 0.772 | **0.777** | 0.775 | 0.753 |
-| 1.5B | TriviaQA-1000 | embedding | 0.759 | 0.764 | 0.763 | 0.764 | 0.759 | 0.743 |
+| 1.5B | TriviaQA-1000 | embedding | 0.759 | 0.764 | 0.763 | 0.773 | 0.775 | 0.767 |
 | 1.5B | MMLU-200 | NLI | 0.520 | 0.520 | 0.526 | 0.524 | 0.524 | 0.534 |
 
 Embedding rows for MMLU and all result files: `results/<model>/<dataset>_<n>[_embedding]/`.
@@ -66,8 +66,11 @@ Embedding rows for MMLU and all result files: `results/<model>/<dataset>_<n>[_em
 1. The graph measures are as good as semantic entropy and need no likelihoods; EigVal is the best
    semantic score on TriviaQA-1000 for both models. With 200 questions the 95% interval is about ±0.05,
    so the differences between the semantic scores are not significant.
-2. The embedding backend is 26–33x cheaper than deberta-large. It matches NLI on the model its
-   threshold was chosen on (0.5B, TriviaQA-200) and is 0.006–0.03 lower elsewhere. NLI stays the default.
+2. The embedding backend is 11–33x cheaper than deberta-large, depending on the machine. It matches NLI on the model its
+   threshold was chosen on (0.5B, TriviaQA-200; the graph measures there are even 0.01–0.03 higher)
+   and is up to 0.03 lower elsewhere, with one exception (eccentricity on 1.5B TriviaQA-1000, 0.014
+   higher). NLI stays the default. The embedding graph measures read the cosine similarity since the
+   fix described in [`semantic_methods.md`](semantic_methods.md) ("Problems found").
 3. Five samples instead of ten cost 0.006 (0.5B) to 0.022 (1.5B) AUROC for SE; stopping when the first 2–3
    samples agree saves 18–48% of the generations but costs 0.03–0.10
    (`results/*/triviaqa_200/analysis/sample_count.md`).

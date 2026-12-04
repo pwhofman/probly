@@ -60,6 +60,12 @@ PROBABILITY_METHODS = (
 # Model sizes from small to large; the comparison table uses this column order.
 MODEL_ORDER = ("smollm135m", "smollm2", "qwen0.5b", "qwen1.5b", "qwen3b", "qwen7b")
 
+
+def model_key(model: str) -> tuple[int, str]:
+    """Sort key for models: the Qwen sizes in order (``MODEL_ORDER``), other families after them."""
+    return (MODEL_ORDER.index(model), model) if model in MODEL_ORDER else (len(MODEL_ORDER), model)
+
+
 SANITY_ROOT = RESULTS_ROOT / "sanity"
 SANITY_COLUMNS = ["method", "model", "auroc", "gap", "n_distinct", "verdict"]
 
