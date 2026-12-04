@@ -51,8 +51,23 @@ def test_embedding_backend_gets_its_own_results_folder():
 
 
 def test_runs_that_share_a_results_folder_are_rejected():
+    # The NLI backend ignores the embedding threshold, so both runs are the same run.
     with pytest.raises(ValueError, match=r"write to results/qwen0\.5b/triviaqa_5/"):
-        expand({**BASE, "nli_model": ["deberta-large", "deberta-base"]})
+        expand({**BASE, "embedding_threshold": [0.8, 0.9]})
+
+
+def test_semantic_setups_get_their_own_results_folders():
+    runs = expand({**BASE, "nli_model": ["deberta-large", "deberta-base"], "nli_use_question": [False, True]})
+    assert [run_name(r) for r in runs] == [
+        "qwen0.5b/triviaqa_5",
+        "qwen0.5b/triviaqa_5_deberta-large+question",
+        "qwen0.5b/triviaqa_5_deberta-base",
+        "qwen0.5b/triviaqa_5_deberta-base+question",
+    ]
+    (embedding,) = expand({**BASE, "semantic_backend": "embedding", "embedding_model": "org/other-model"})
+    assert run_name(embedding) == "qwen0.5b/triviaqa_5_embedding-org-other-model@0.9"
+    with pytest.raises(TypeError, match="embedding_model"):
+        expand({**BASE, "embedding_model": ""})
 
 
 @pytest.mark.parametrize(
