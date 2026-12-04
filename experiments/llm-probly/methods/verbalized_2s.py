@@ -1,7 +1,8 @@
 """Verbalized confidence, two-stage (2S): the model states its confidence as a number.
 
 After the model's own answer, ask "How confident are you that your answer is correct? Reply with
-only a number between 0 and 100." and read the first number in the reply.
+only a number between 0 and 100." and read the number in the reply (a stated fraction or
+percentage first, see common/verbalized.parse_confidence).
 
 Wraps common/verbalized.verbalized_2s() with scale=100 (written in week 1, moved out of scripts/ in week 3).
 Greedy decoding (do_sample=False), so no seed is needed. 1 short model call per question.
