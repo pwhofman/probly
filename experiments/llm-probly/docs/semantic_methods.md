@@ -159,7 +159,8 @@ Instead of the NLI model, the answers can be compared with sentence embeddings
 same meaning). It is about 26-33x faster than the deberta-large NLI model (measured on
 20 questions). On TriviaQA its AUROC was on par with NLI on Qwen 0.5B, where the threshold
 was chosen (SE 0.745 vs 0.744), and about 0.03 lower on the held-out Qwen 1.5B (SE 0.744 vs
-0.776, EigVal 0.752 vs 0.784) (`results/*/triviaqa_200/analysis/embedding_backend.md`). The clusterer is
+0.776, EigVal 0.759 vs 0.784) (`results/*/triviaqa_200/analysis/embedding_backend.md`; its graph
+measures predate the cosine fix, see "Problems found" below). The clusterer is
 `probly.representer.semantic_clustering.huggingface.HFEmbeddingSemanticClusterer`,
 a drop-in for the NLI clusterer:
 
@@ -244,8 +245,8 @@ All of them are `SemanticInputError`, a `ValueError`.
 ## Validation spec (draft)
 
 Status: draft for the 6-day plan (Person C). Checks marked **Day 2** are implemented in
-`common/semantic_checks.py`; the two known problems have failing tests in
-`tests/test_semantic_validation.py` (`xfail(strict=True)`, fixed on Day 3).
+`common/semantic_checks.py` and run when a semantic model is loaded; the two problems found
+below are fixed, with tests in `tests/test_semantic_validation.py`.
 
 ### Method check against the references
 
@@ -263,21 +264,28 @@ Every formula was compared with its reference and recomputed by hand on a small 
 | `num_semantic_sets` | Lin et al. 2024 | counts probly's clusters (documented difference) | - |
 | `cocoa_msp`, `cocoa_p_true` | Vashurin et al. 2025 | matches: u(greedy) x (1 - mean similarity of greedy to samples); NLI entailment instead of a cross-encoder (documented) | - |
 
-No method computes a wrong formula. The two known problems are in the inputs (below).
+No method computes a wrong formula. The two problems were in the inputs (below).
 
-### Known problems
+### Problems found (fixed)
 
 1. **Embedding similarity scale.** Under the embedding backend the matrix holds
    `s / (s + threshold)` (`cosine_to_nli_probabilities`), at most about 0.53 for two different
    texts, but exactly 1.0 for two identical texts (`expand_unique_nli`). The graph measures and
    CoCoA read the entailment entry as a similarity, so a near-identical paraphrase (cosine 0.99,
    value 0.524) looks almost as far away as an unrelated answer (cosine 0.5, value 0.357).
-   Expected: identical texts 1.0, every other pair its cosine similarity.
+   **Fix:** `common.nli_matrix.agreement` recovers the cosine `s = t * e / (1 - e)` from the stored
+   value (identical texts keep 1), so the graph measures and CoCoA read the cosine under embeddings
+   and the entailment probability under NLI. The cache files do not change. On the six embedding
+   runs the TriviaQA AUROC of `deg_mat`, `eig_val_laplacian` and `eccentricity` moved by -0.020 to
+   +0.024 (mostly up by 0.01-0.02; e.g. `deg_mat` on qwen1.5b/triviaqa_1000 0.759 -> 0.775).
 2. **Rows without likelihoods.** On a text-only row (`samples_ll_mean: None`) both
    `semantic_entropy` and `discrete_semantic_entropy` are failed, because both go through
   `se_and_dse`. SE failing is correct (it needs the likelihoods; in a benchmark record it must
    be `failed`, never NaN; the `semantic_scores` helper above still returns NaN).
    Discrete SE only counts clusters and must work.
+   **Fix:** `compute_se` and `compute_dse` in `methods/_se_common.py` are separate; SE is failed
+   when the likelihoods are missing, too few or not finite (NaN gave a NaN score before), and
+   discrete SE never reads them.
 
 ### Probe pairs (any NLI model, Day 2)
 
@@ -306,8 +314,8 @@ A model with permuted labels fails the identical probe (entailment would be read
 - Every embedding is finite and has unit length (tolerance 1e-4); a non-normalized embedder is rejected.
 - Cosine of identical texts is 1; all cosines lie in [-1, 1].
 - Two texts are in the same cluster exactly when their cosine is above the threshold.
-- After the Day 3 fix: the similarity read by the graph measures and CoCoA is the cosine
-  (identical = 1), monotone from identical over paraphrase to unrelated.
+- The similarity read by the graph measures and CoCoA is the cosine (identical = 1); under both
+  backends it falls from identical over paraphrase to unrelated.
 
 ### Clustering and score invariants
 

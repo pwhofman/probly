@@ -179,6 +179,32 @@ def set_nli_settings(
     return _settings
 
 
+def agreement(pairs: torch.Tensor, settings: NliSettings | None = None) -> torch.Tensor:
+    """How strongly answers agree, from matrix entries: the channel graph measures and CoCoA read.
+
+    - NLI backend: the entailment probability, as before.
+    - Embedding backend: the cosine similarity of the two answers (clipped at 0). The matrix stores
+      ``e = s / (s + t)`` for cosine ``s`` and threshold ``t`` (``cosine_to_nli_probabilities``),
+      which is at most about 0.53 for two different texts but exactly 1 for two identical ones
+      (they are not embedded twice). Reading ``e`` directly made a near-identical paraphrase look
+      almost as far away as an unrelated answer, so ``s = t * e / (1 - e)`` is recovered here;
+      identical texts keep 1. The cache files do not change.
+
+    Args:
+        pairs: Matrix entries of shape ``(..., 3)`` in ``NLI_LABELS`` order.
+        settings: Semantic setup the matrix was built with; default: the current ``nli_settings()``.
+
+    Returns:
+        Float64 tensor of shape ``pairs.shape[:-1]`` with values in ``[0, 1]``.
+    """
+    settings = settings or nli_settings()
+    entail = pairs[..., NLI_LABELS.index("entailment")].double()
+    if settings.backend != "embedding":
+        return entail
+    cosine = settings.threshold * entail / (1.0 - entail).clamp(min=1e-12)
+    return torch.where(entail >= 1.0, torch.ones_like(entail), cosine.clamp(0.0, 1.0))
+
+
 def results_run_name(run: str, settings: NliSettings) -> str:
     """Results folder of a run below ``results/``, keyed by the semantic setup.
 
