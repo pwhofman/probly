@@ -62,8 +62,14 @@ def run_generate(
     tok: PreTrainedTokenizerBase,
     inputs: BatchEncoding,
     config: GenerationConfig,
+    stop_strings: tuple[str, ...] = (),
 ) -> list[Generation]:
-    """Run ``model.generate`` once and return the answers with raw and processed statistics."""
+    """Run ``model.generate`` once and return the answers with raw and processed statistics.
+
+    An answer ends at the first stop token (EOS or newline) or, before that, at the first token
+    whose decoded prefix contains one of ``stop_strings``. Only the tokens before that end are
+    scored, and the text is cut there too.
+    """
     config = copy.copy(config)
     config.return_dict_in_generate = True
     config.output_scores = True
@@ -90,8 +96,10 @@ def run_generate(
     texts = tok.batch_decode(generated.tolist(), skip_special_tokens=True)
 
     answers = []
-    for i, text in enumerate(texts):
-        n = int(scored[i].sum())
+    for i, decoded in enumerate(texts):
+        n, text = int(scored[i].sum()), decoded
+        if stop_strings:
+            n, text = _cut_at_stop_string(tok, generated[i, :n].tolist(), stop_strings, n, text)
         answers.append(
             Generation(
                 text=text.strip(),
@@ -102,6 +110,18 @@ def run_generate(
             )
         )
     return answers
+
+
+def _cut_at_stop_string(
+    tok: PreTrainedTokenizerBase, ids: list[int], stop_strings: tuple[str, ...], n: int, text: str
+) -> tuple[int, str]:
+    """Number of tokens before the first stop string, and the text up to it (unchanged if none)."""
+    for k in range(1, len(ids) + 1):
+        prefix = str(tok.decode(ids[:k], skip_special_tokens=True))
+        hits = [prefix.find(s) for s in stop_strings if s in prefix]
+        if hits:
+            return k - 1, prefix[: min(hits)]
+    return n, text
 
 
 def _entropy(step_logp: torch.Tensor) -> torch.Tensor:
@@ -196,4 +216,5 @@ class HFBackend:
     ) -> list[Generation]:
         text, templated = render_prompt(self.tok, messages, self.spec.chat_template_kwargs)
         inputs = encode(self.tok, text, templated=templated, device=self.model.device)
-        return run_generate(self.model, self.tok, inputs, self.generation_config(params, n=n, do_sample=do_sample))
+        config = self.generation_config(params, n=n, do_sample=do_sample)
+        return run_generate(self.model, self.tok, inputs, config, self.spec.stop_strings)

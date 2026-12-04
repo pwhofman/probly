@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
     from common.backends import Generation, GenerationParams
 
-MODELS = hf_ids()  # short name -> Hugging Face id, from configs/registry/models.yaml
+MODELS = hf_ids(None)  # short name -> Hugging Face id of every hf model in configs/registry/models.yaml
 PRECISIONS = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 
 CACHE_VERSION = 3

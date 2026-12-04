@@ -46,8 +46,8 @@ every `configs/*.yaml` as a run config. Keys: family, size label, status (`bench
 
 - the id the backend needs: `hf_id` for `hf`; `model_id` (and `endpoint`) for `openai_compat`, so a
   model without Hugging Face weights, such as Ollama's `qwen2.5:0.5b`, fits the same format;
-- `chat_template_kwargs`, `stop_strings` (extra stop strings of a family; filled from the Day 4 smoke
-  runs), `trust_remote_code`;
+- `chat_template_kwargs`, `stop_strings` (extra stop strings of a family, filled from the Day 4 smoke
+  runs; the HF backend cuts the answer and its scored tokens before the first one), `trust_remote_code`;
 - `generation`: overrides of the project's generation defaults;
 - `signals`: the signals the model provides, when they differ from its backend's default (`hf`: white
   box without hidden states; `openai_compat`: text only, since servers differ in whether they return
@@ -57,8 +57,8 @@ every `configs/*.yaml` as a run config. Keys: family, size label, status (`bench
 keys and values, so a typo fails loudly. Family differences live in this file as data, not as code
 branches.
 
-`scripts/generate.py` takes `MODELS` from the registry (benchmarked hf models, the same six ids as
-before).
+`scripts/generate.py` accepts every hf model of the registry (`MODELS`), benchmarked or candidate, so
+the new-family runs need no code change.
 Moving the other lists (`MODEL_ORDER`, `SIZE_LABEL`, the scripts' own `MODELS`) is part of the
 pipeline and method work (plan, persons B and E).
 

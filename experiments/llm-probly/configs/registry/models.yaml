@@ -15,7 +15,8 @@
 #   precision             default precision (float32 | float16 | bfloat16); a config can override it
 #   backend               hf (transformers, local) or openai_compat (an OpenAI-compatible server such as Ollama)
 #   trust_remote_code     passed to from_pretrained; only for models whose code is not in transformers
-#   stop_strings          extra stop strings of the family, besides EOS and the newline tokens
+#   stop_strings          extra stop strings of the family, besides EOS and the newline tokens; the answer
+#                         and its scored tokens end before the first one
 #   chat_template_kwargs  extra keyword arguments for tokenizer.apply_chat_template
 #   signals               signals the model provides (common/capabilities.py Signal values); left out:
 #                         hf -> white box without hidden_states, openai_compat -> text only

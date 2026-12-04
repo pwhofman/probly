@@ -206,3 +206,17 @@ def test_v3_rows_keep_the_v2_fields_and_the_baselines_read_them():
     assert row["greedy_ll_sum_raw"] == pytest.approx(sum(row["greedy_token_logprobs_raw"]))
     assert msp.score([row])["uncertainty"] == pytest.approx([-row["greedy_ll_sum"]])
     assert likelihood_mean.score([row])["uncertainty"][0] == pytest.approx(-row["greedy_ll_mean"])
+
+
+def test_stop_strings_cut_the_answer_and_its_scores():
+    b = backend()
+    params = GenerationParams(max_new_tokens=8)
+    full = b.generate(PROMPT, params, n=1, do_sample=False)[0]
+    words = full.text.split()
+    assert len(words) >= 2, "the tiny model's greedy answer should have at least two words"
+    cut = backend(stop_strings=(words[1],)).generate(PROMPT, params, n=1, do_sample=False)[0]
+    assert cut.text == full.text[: full.text.index(words[1])].strip()
+    k = len(cut.token_logprobs)
+    assert k < len(full.token_logprobs)
+    assert cut.token_logprobs == pytest.approx(full.token_logprobs[:k])
+    assert cut.token_logprobs_raw == pytest.approx(full.token_logprobs_raw[:k])
