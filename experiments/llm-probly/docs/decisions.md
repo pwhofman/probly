@@ -73,6 +73,12 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 | 3 Dec | Failed questions are ranked most uncertain in the ranking metrics (just above the largest real score); the stored placeholder 1.0 and the file contract stay. | 1.0 lies inside or below the range of unbounded scores (`msp`, SE, `eig_val_laplacian` >= 1), so a failed question looked certain there. Tables change only where such a method failed (none today). | evaluation PR, [pipeline.md](pipeline.md#metrics) |
 | 3 Dec | AUROC uses `probly.metrics.roc_auc_score`; ECE keeps our binary-probability definition; AURC/PRR are pinned by a test. | probly's AUROC equals scikit-learn's on all 174 stored result files (max difference 2e-16); probly's ECE measures the winning-class confidence of a multi-class prediction; open upstream PR #688 may change `selective_prediction`. | evaluation PR |
 
+## Model order and labels
+
+| date | decision | why | where |
+|---|---|---|---|
+| 4 Dec | `MODEL_ORDER` (common/summary.py) and `SIZE_LABEL` (scripts/plot_results.py) come from the model registry (#141): the main family (Qwen2.5) first, then the others in registry order. | They were hand-written and out of date (`smollm135m` instead of `smollm2`, no label for `smollm2-1.7b`); new families need no code change. | model-order PR |
+
 ## Support levels
 
 | date | decision | why | where |
