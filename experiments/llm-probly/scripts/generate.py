@@ -44,7 +44,16 @@ import time
 from typing import TYPE_CHECKING
 
 from common.backends import generation_params, ignored_params, load_backend
-from common.data import DATASETS, DEFAULT_SEED, INSTRUCTION, MMLU_INSTRUCTION, cache_path, load_jsonl, load_questions
+from common.data import (
+    DATASETS,
+    DEFAULT_SEED,
+    INSTRUCTION,
+    MMLU_INSTRUCTION,
+    cache_path,
+    generation_tag,
+    load_jsonl,
+    load_questions,
+)
 from common.models import get_model, hf_ids
 import torch
 import transformers
@@ -109,6 +118,16 @@ def run_params(args: argparse.Namespace) -> GenerationParams:
     )
 
 
+def cache_tag(args: argparse.Namespace) -> str:
+    """Generation tag of the cache file name: the settings that differ from the model's defaults (``""`` if none).
+
+    A run with non-default settings writes ``<dataset>_<n>_gen-<tag>.jsonl`` and never
+    overwrites or resumes the default cache (``common.data.generation_tag``).
+    """
+    defaults = generation_params(get_model(args.model)).as_dict()
+    return generation_tag(run_params(args).as_dict(), defaults, args.seed)
+
+
 def settings(args: argparse.Namespace) -> dict:
     """The settings that define a cache file; a resumed run must use the same ones."""
     return {
@@ -169,9 +188,10 @@ def main() -> None:
     """Generate greedy answers and samples and write them as JSONL."""
     args = parse_args()
     model_name = MODELS[args.model]
-    out_path = cache_path(args.model, args.n, args.dataset)
-    partial_path = cache_path(args.model, args.n, args.dataset, suffix=".partial.jsonl")
-    meta_path = cache_path(args.model, args.n, args.dataset, suffix=".meta.json")
+    tag = cache_tag(args)
+    out_path = cache_path(args.model, args.n, args.dataset, gen_tag=tag)
+    partial_path = cache_path(args.model, args.n, args.dataset, suffix=".partial.jsonl", gen_tag=tag)
+    meta_path = cache_path(args.model, args.n, args.dataset, suffix=".meta.json", gen_tag=tag)
     partial_path.parent.mkdir(parents=True, exist_ok=True)
 
     run_settings = settings(args)

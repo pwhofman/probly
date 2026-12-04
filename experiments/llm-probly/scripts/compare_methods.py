@@ -20,7 +20,7 @@ import argparse
 from itertools import combinations
 from pathlib import Path
 
-from common.data import cache_path, load_jsonl
+from common.data import cache_path, folder_gen_tag, load_jsonl
 from common.evaluate import bootstrap_auroc, ece, evaluate, paired_bootstrap, ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
 from common.registry import REGISTRY
@@ -45,7 +45,7 @@ def load_run(run: str, methods: list[str] | None, results_root: Path = RESULTS_R
         ValueError: If a named method has no result file, or fewer than two methods are found.
     """
     model, dataset, n = parse_run(run)
-    rows = load_jsonl(cache_path(model, n, dataset))
+    rows = load_jsonl(cache_path(model, n, dataset, gen_tag=folder_gen_tag(run)))
     ids = [row["id"] for row in rows]
     folder = results_root / run
     names = methods or sorted(p.stem for p in folder.glob("*.json") if not p.stem.endswith("_details"))

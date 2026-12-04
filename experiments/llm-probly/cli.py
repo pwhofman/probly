@@ -64,20 +64,27 @@ def methods_command(args: argparse.Namespace) -> None:
 
 
 def cache_status(config: dict) -> str:
-    """``new``, ``exists``, or ``exists, float16 != float32`` when the cache was made with another precision."""
+    """``new``, ``exists``, or why an existing cache does not fit the config (precision, generation settings)."""
+    from common.config import gen_tag, generation_settings  # noqa: PLC0415
     from common.data import cache_path  # noqa: PLC0415
 
-    path = cache_path(config["model"], config["n"], config["dataset"])
+    path = cache_path(config["model"], config["n"], config["dataset"], gen_tag=gen_tag(config))
     if not path.exists():
         return "new"
     meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
-    used = json.loads(meta.read_text())["settings"]["precision"] if meta.exists() else config["precision"]
-    return "exists" if used == config["precision"] else f"exists, {used} != {config['precision']} (run stops)"
+    settings = json.loads(meta.read_text())["settings"] if meta.exists() else {}
+    used = settings.get("precision", config["precision"])
+    if used != config["precision"]:
+        return f"exists, {used} != {config['precision']} (run stops)"
+    recorded = settings.get("generation_params")
+    if recorded is not None and recorded != generation_settings(config)[0].as_dict():
+        return "exists, other generation settings (run stops)"
+    return "exists"
 
 
 def plan_command(args: argparse.Namespace) -> None:
     """Print the runs a config describes and their time estimate, without running anything."""
-    from common.config import read_config, run_name, swept_keys  # noqa: PLC0415 - imports torch
+    from common.config import gen_tag, generation_settings, read_config, run_name, swept_keys  # noqa: PLC0415
     from common.data import cache_path  # noqa: PLC0415
     from scripts.generate import MODELS  # noqa: PLC0415
     from scripts.run_benchmark import limit_problem, load_runs  # noqa: PLC0415
@@ -94,8 +101,8 @@ def plan_command(args: argparse.Namespace) -> None:
         raise SystemExit(msg)
 
     swept = swept_keys(read_config(args.config))
-    caches = {(config["model"], config["dataset"], config["n"]) for config, _ in runs}
-    new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1]).exists())
+    caches = {(config["model"], config["dataset"], config["n"], gen_tag(config)) for config, _ in runs}
+    new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1], gen_tag=key[3]).exists())
     print(f"{args.config}: {len(runs)} run(s)" + (f", sweep over {', '.join(swept)}" if swept else ""))
     print(f"generation caches: {len(caches)} needed, {len(caches) - len(new)} exist, {len(new)} to generate\n")
 
@@ -118,6 +125,12 @@ def plan_command(args: argparse.Namespace) -> None:
     for key, value in runs[0][0].items():
         if key not in swept:
             print(f"  {key}: {value}")
+    first = runs[0][0]
+    params = generation_settings(first)[0].as_dict()
+    print(
+        f"  generation of run 1 ({first['model']}, unset keys from models.yaml / project defaults): "
+        + ", ".join(f"{k}={v}" for k, v in params.items())
+    )
     print()
     problem = limit_problem(runs, args)
     print(f"cli run would stop: {problem}" if problem else "within the limits: cli run would start")

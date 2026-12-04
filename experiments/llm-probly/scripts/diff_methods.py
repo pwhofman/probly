@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import argparse
 
-from common.data import cache_path, load_jsonl
+from common.data import cache_path, folder_gen_tag, load_jsonl
 from common.evaluate import PairedDifference, paired_bootstrap, ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
 
@@ -70,7 +70,7 @@ def main() -> None:
     args = parser.parse_args()
 
     model, dataset, n = parse_run(args.run)
-    rows = load_jsonl(cache_path(model, n, dataset))
+    rows = load_jsonl(cache_path(model, n, dataset, gen_tag=folder_gen_tag(args.run)))
     ids = [row["id"] for row in rows]
     correct = [row["correct"] for row in rows]
     a = load_scores(RESULTS_ROOT / args.run / f"{args.method_a}.json", expected_ids=ids)

@@ -31,13 +31,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset", choices=sorted(DATASETS), default="triviaqa")
     parser.add_argument("--n", type=int, default=50, help="number of questions")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--gen-tag", default="", help="generation tag of a cache with non-default settings, e.g. t0.5")
     return parser.parse_args()
 
 
 def main() -> None:
     """Label every row and print a short summary."""
     args = parse_args()
-    path = cache_path(args.model, args.n, args.dataset)
+    path = cache_path(args.model, args.n, args.dataset, gen_tag=args.gen_tag)
     rows = load_jsonl(path)
     fresh = {q["id"]: q for q in load_questions(args.dataset, args.n, seed=args.seed)}
 
