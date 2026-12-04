@@ -58,3 +58,46 @@ class UncertaintyResponse(BaseModel):
     fallback: bool = False
     evidence: list[str] = Field(default_factory=list)
     recommended_benchmark: str | None = None
+
+
+class MethodInfo(BaseModel):
+    """One method that is runnable with the requested access level and budget."""
+
+    name: str
+    family: str
+    cost: float
+    requires: list[str]
+    servable: bool = Field(description="True if the API can compute this method today")
+
+
+class MethodChoiceInfo(BaseModel):
+    """The method ``POST /uncertainty`` would use for this model, access level and budget."""
+
+    method: str
+    cost: float
+    tier: str | None = None
+    calibrated: bool = True
+    fallback: bool = False
+    evidence: list[str] = Field(default_factory=list)
+
+
+class MethodsResponse(BaseModel):
+    """Body returned by ``GET /methods``.
+
+    Attributes:
+        model: The model as given.
+        access: The access level the list is for.
+        budget: The budget the list is for (``None`` = no limit).
+        profile: True if the model has a profile.
+        runnable: Every method that is runnable with that access level and budget, cheapest first.
+        choice: What ``POST /uncertainty`` would use, or ``None`` if nothing fits.
+        reason: Why there is no choice, if there is none.
+    """
+
+    model: str
+    access: Access
+    budget: float | None = None
+    profile: bool
+    runnable: list[MethodInfo]
+    choice: MethodChoiceInfo | None = None
+    reason: str | None = None

@@ -4,14 +4,23 @@ from __future__ import annotations
 
 from dataclasses import replace
 import re
+from typing import Annotated
 
-from common.registry import ACCESS_LEVELS
-from fastapi import FastAPI, HTTPException
+from common.capabilities import signals_for
+from common.registry import ACCESS_LEVELS, runnable
+from fastapi import FastAPI, HTTPException, Query
 from selector.profile import Profile, confidence, tier_choice
 
 from .fallback import fallback_vote
 from .profiles import find_profile, list_profiles
-from .schemas import UncertaintyRequest, UncertaintyResponse
+from .schemas import (
+    Access,
+    MethodChoiceInfo,
+    MethodInfo,
+    MethodsResponse,
+    UncertaintyRequest,
+    UncertaintyResponse,
+)
 from .scoring import SCORERS, generate
 
 app = FastAPI(
@@ -29,7 +38,7 @@ RECOMMENDED_BENCHMARK = (
 )
 # Access level assumed for a model without a profile when the request gives none: the
 # Hugging Face backend runs it locally, so every signal is available.
-FALLBACK_ACCESS = "white_box"
+FALLBACK_ACCESS: Access = "white_box"
 # "organisation/model", as on the Hugging Face hub; no path tricks such as "../x".
 HF_ID = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 
@@ -165,3 +174,62 @@ def fallback_response(req: UncertaintyRequest) -> UncertaintyResponse:
         evidence=vote.evidence,
         recommended_benchmark=RECOMMENDED_BENCHMARK,
     )
+
+
+@app.get("/methods", response_model=MethodsResponse)
+def methods(
+    model: Annotated[str, Query(min_length=1, description="Short model name or Hugging Face id")],
+    access: Annotated[Access, Query(description="The caller's access level")] = FALLBACK_ACCESS,
+    budget: Annotated[float | None, Query(ge=0.0, description="Highest cost per question")] = None,
+) -> MethodsResponse:
+    """List the methods runnable for a model, access level and budget, and the one the API would use.
+
+    Nothing is generated; this only reads the method registry and the profiles.
+
+    Args:
+        model: Short model name or Hugging Face id.
+        access: The caller's access level (default ``white_box``, the local Hugging Face backend).
+        budget: Highest cost per question; ``None`` = no limit.
+
+    Returns:
+        The runnable methods (cheapest first, with what they need and whether the API can compute
+        them) and the choice ``POST /uncertainty`` would make, with its tier or fallback evidence.
+
+    Raises:
+        HTTPException: 404 if the model has no profile and is not a Hugging Face id, 500 if its
+            profile file is invalid.
+    """
+    limit = float("inf") if budget is None else budget
+    listed = [
+        MethodInfo(
+            name=spec.name,
+            family=spec.family,
+            cost=spec.cost,
+            requires=sorted(signal.value for signal in spec.requires),
+            servable=spec.name in SCORERS,
+        )
+        for spec in runnable(signals_for(access), max_cost=limit)
+    ]
+    try:
+        profile = find_profile(model)
+    except ValueError as err:
+        raise HTTPException(status_code=500, detail=str(err)) from err
+    response = MethodsResponse(model=model, access=access, budget=budget, profile=profile is not None, runnable=listed)
+    if profile is not None:
+        try:
+            served, tier = served_profile(profile, budget, access)
+        except HTTPException as err:
+            response.reason = str(err.detail)
+            return response
+        response.choice = MethodChoiceInfo(method=served.method.name, cost=served.method.cost, tier=tier)
+        return response
+    if not HF_ID.fullmatch(model):
+        raise HTTPException(status_code=404, detail=f"No profile for model: {model}, and it is not a Hugging Face id.")
+    vote = fallback_vote(list_profiles(), access, budget, servable=SCORERS)
+    if vote is None:
+        response.reason = "No profiled model picks a method the API can compute with this access level and budget."
+        return response
+    response.choice = MethodChoiceInfo(
+        method=vote.method, cost=vote.cost, calibrated=False, fallback=True, evidence=vote.evidence
+    )
+    return response

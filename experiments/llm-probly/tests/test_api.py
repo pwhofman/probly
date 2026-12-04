@@ -451,3 +451,46 @@ def test_fallback_with_text_only_access_and_no_text_only_choice_returns_422(prof
     r = client.post("/uncertainty", json={"question": "hi", "model": "org/new-model", "access": "text_only"})
     assert r.status_code == 422
     assert "No profiled model" in r.json()["detail"]
+
+
+def test_methods_lists_runnable_methods_and_the_profile_choice(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    r = client.get("/methods", params={"model": "tiny", "access": "logprobs", "budget": 1.5})
+    assert r.status_code == 200
+    body = r.json()
+    names = [m["name"] for m in body["runnable"]]
+    assert set(names) == {"msp", "likelihood_mean", "dummy_random"}  # cost 1 with logprobs
+    msp = next(m for m in body["runnable"] if m["name"] == "msp")
+    assert msp["requires"] == ["text", "token_logprobs"]
+    assert msp["servable"] is True
+    assert body["profile"] is True
+    assert (body["choice"]["method"], body["choice"]["tier"]) == ("msp", "1")
+
+
+def test_methods_for_text_only_access_lists_no_logprob_methods(profiles: Path) -> None:
+    del profiles
+    r = client.get("/methods", params={"model": "tiny", "access": "text_only"})
+    assert r.status_code == 200
+    body = r.json()
+    assert all("token_logprobs" not in m["requires"] for m in body["runnable"])
+    assert "verbalized_2s" in [m["name"] for m in body["runnable"]]
+    # The tiny profile (likelihood_mean, logprobs, schema 1) has no tier for text_only.
+    assert body["choice"] is None
+    assert "no budget tiers" in body["reason"]
+
+
+def test_methods_for_an_unknown_model_shows_the_fallback_vote(profiles: Path) -> None:
+    save_profile(make_profile(name="a", method="msp"), profiles / "a.json")
+    r = client.get("/methods", params={"model": "org/new-model", "access": "logprobs"})
+    assert r.status_code == 200
+    choice = r.json()["choice"]
+    # tiny and a: one vote each; the tie goes to the cheaper method, then to the name.
+    assert choice["fallback"] is True
+    assert choice["calibrated"] is False
+    assert choice["method"] == "likelihood_mean"
+    assert sorted(choice["evidence"]) == ["a: msp", "tiny: likelihood_mean"]
+
+
+@pytest.mark.usefixtures("profiles")
+def test_methods_for_an_unknown_short_name_returns_404() -> None:
+    assert client.get("/methods", params={"model": "nope"}).status_code == 404
