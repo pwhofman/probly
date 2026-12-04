@@ -20,6 +20,12 @@ import pytest
         ("250", 100, 1.0),
         ("no idea", 100, None),
         ("", 100, None),
+        ("8 out of 10", 100, 0.8),  # the first number alone gives 0.08
+        ("8/10", 100, 0.8),
+        ("I'd say 7 out of 10", 100, 0.7),  # asked on 0-100, answered out of 10
+        ("3 out of 5", 100, 0.6),
+        ("85%", 10, 0.85),  # a percent sign wins over the asked scale
+        ("90 percent", 10, 0.9),
     ],
 )
 def test_parse_confidence(reply, scale, expected):

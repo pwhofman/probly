@@ -48,3 +48,18 @@ def find_profile(model: str) -> Profile | None:
         if profile.model_id == model:
             return profile
     return None
+
+
+def list_profiles() -> list[Profile]:
+    """Load every valid profile in the profile folder (invalid files are skipped).
+
+    Returns:
+        The profiles, sorted by file name.
+    """
+    profiles = []
+    for path in sorted(profiles_dir().glob("*.json")):
+        try:
+            profiles.append(load_profile(path))
+        except (ValueError, json.JSONDecodeError):
+            continue
+    return profiles

@@ -34,7 +34,16 @@ from methods import (
     mean_token_entropy as plugin_mean_token_entropy,
     msp as plugin_msp,
 )
-from selector.profile import PROFILES_ROOT, Calibration, Family, MethodChoice, Metrics, Profile, save_profile
+from selector.profile import (
+    PROFILES_ROOT,
+    Calibration,
+    Family,
+    MethodChoice,
+    Metrics,
+    Profile,
+    TierChoice,
+    save_profile,
+)
 
 MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct"
 QWEN_ID = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -100,7 +109,7 @@ def test_end_to_end_with_smollm() -> None:
     r = client.post("/uncertainty", json={"question": "What is the capital of France?", "model": "tiny"})
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"answer", "confidence", "method", "cost"}
+    assert {"answer", "confidence", "method", "cost", "uncertainty", "tier", "calibrated", "fallback"} <= set(body)
     assert isinstance(body["answer"], str)
     assert 0.0 <= body["confidence"] <= 1.0
     assert body["method"] == "likelihood_mean"
@@ -125,9 +134,11 @@ def test_more_certain_generation_gets_higher_confidence(monkeypatch: pytest.Monk
 
 
 @pytest.mark.usefixtures("profiles")
-def test_unknown_model_returns_404() -> None:
-    r = client.post("/uncertainty", json={"question": "hi", "model": "does-not/exist"})
+def test_unknown_short_name_returns_404() -> None:
+    # Without a profile and without a Hugging Face id there is no model to load.
+    r = client.post("/uncertainty", json={"question": "hi", "model": "does-not-exist"})
     assert r.status_code == 404
+    assert "Hugging Face id" in r.json()["detail"]
 
 
 @pytest.mark.usefixtures("profiles")
@@ -270,10 +281,10 @@ def test_scorers_on_known_values() -> None:
 
 
 def test_scorers_on_an_empty_generation() -> None:
-    """As in the plugins: no scored tokens gives None (likelihood_mean/sum keep their cache values)."""
+    """As in the plugins: no scored tokens gives None (likelihood_sum keeps its cache value)."""
     empty = Generation(answer="", token_logprobs=[], token_entropies=[])
     assert likelihood_sum(empty) == 0.0
-    assert likelihood_mean(empty) == 0.0
+    assert likelihood_mean(empty) is None
     assert msp(empty) is None
     assert mean_token_entropy(empty) is None
 
@@ -346,3 +357,140 @@ def test_generation_matches_the_benchmark_cache() -> None:
     assert gen.answer == row["greedy_answer"]
     assert likelihood_mean(gen) == pytest.approx(-row["greedy_ll_mean"], abs=1e-3)
     assert likelihood_sum(gen) == pytest.approx(-row["greedy_ll_sum"], abs=1e-2)
+
+
+PLATT = Calibration(type="platt", parameters={"a": 1.0, "b": -2.0})
+
+
+def tiered_profile() -> Profile:
+    """The main choice costs 2 (p_true_zeroshot); tiers for budget 1 and for text_only access."""
+    return make_profile(
+        method="p_true_zeroshot",
+        family="self_eval",
+        cost=2.0,
+        tiers={
+            "logprobs": {
+                "1": TierChoice(method="msp", cost=1.0, auroc=0.7, calibration=PLATT),
+                "2": TierChoice(method="p_true_zeroshot", cost=2.0, auroc=0.8, probability=True, calibration=PLATT),
+            },
+            "text_only": {
+                "2": None,
+                "11": TierChoice(method="lexical_similarity", cost=11.0, auroc=0.7, calibration=PLATT),
+            },
+        },
+    )
+
+
+def test_low_budget_uses_the_budget_tier_instead_of_422(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 1.5})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["method"], body["cost"], body["tier"]) == ("msp", 1.0, "1")
+    # msp of two tokens with p = 0.9, through the tier's own Platt map
+    u = -2 * math.log(0.9)
+    assert body["uncertainty"] == pytest.approx(u)
+    assert body["confidence"] == pytest.approx(1 / (1 + math.exp(1.0 * u - 2.0)))
+
+
+def test_budget_within_the_main_choice_keeps_it(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    monkeypatch.setitem(SCORERS, "p_true_zeroshot", lambda _: 0.3)
+    monkeypatch.setattr("api.app.generate", lambda *_: fake_generation(math.log(0.9)))
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 5, "access": "white_box"})
+    assert r.status_code == 200
+    assert (r.json()["method"], r.json()["tier"]) == ("p_true_zeroshot", None)
+
+
+def test_budget_below_every_tier_returns_422(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 0.5})
+    assert r.status_code == 422
+    assert "no tier fits" in r.json()["detail"]
+
+
+def test_text_only_access_uses_the_text_only_tier(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    # budget 2: the text_only tier is empty (nothing better than random fits)
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "budget": 2, "access": "text_only"})
+    assert r.status_code == 422
+    # no budget: lexical_similarity, which the API cannot compute yet (needs sampled answers)
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "access": "text_only"})
+    assert r.status_code == 501
+    assert "lexical_similarity" in r.json()["detail"]
+
+
+@pytest.mark.usefixtures("profiles")
+def test_unknown_access_level_is_rejected() -> None:
+    r = client.post("/uncertainty", json={"question": "hi", "model": "tiny", "access": "black_box"})
+    assert r.status_code == 422
+
+
+def test_unknown_model_gets_the_fallback_vote(profiles: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two profiled models choose likelihood_mean, one msp: likelihood_mean wins the vote.
+    save_profile(make_profile(name="a"), profiles / "a.json")
+    save_profile(make_profile(name="b", method="msp"), profiles / "b.json")
+    calls = []
+    monkeypatch.setattr(
+        "api.app.generate", lambda model_id, _q: calls.append(model_id) or fake_generation(math.log(0.9))
+    )
+    r = client.post("/uncertainty", json={"question": "hi", "model": "org/new-model"})
+    assert r.status_code == 200
+    body = r.json()
+    assert calls == ["org/new-model"]
+    assert (body["method"], body["fallback"], body["calibrated"]) == ("likelihood_mean", True, False)
+    assert body["uncertainty"] == pytest.approx(-math.log(0.9))
+    assert body["confidence"] is None  # likelihood_mean is not a probability, and nothing calibrates it
+    assert sorted(body["evidence"]) == ["a: likelihood_mean", "b: msp", "tiny: likelihood_mean"]
+    assert "cli plan" in body["recommended_benchmark"]
+
+
+def test_fallback_with_text_only_access_and_no_text_only_choice_returns_422(profiles: Path) -> None:
+    del profiles
+    r = client.post("/uncertainty", json={"question": "hi", "model": "org/new-model", "access": "text_only"})
+    assert r.status_code == 422
+    assert "No profiled model" in r.json()["detail"]
+
+
+def test_methods_lists_runnable_methods_and_the_profile_choice(profiles: Path) -> None:
+    save_profile(tiered_profile(), profiles / "tiny.json")
+    r = client.get("/methods", params={"model": "tiny", "access": "logprobs", "budget": 1.5})
+    assert r.status_code == 200
+    body = r.json()
+    names = [m["name"] for m in body["runnable"]]
+    assert set(names) == {"msp", "likelihood_mean", "dummy_random"}  # cost 1 with logprobs
+    msp = next(m for m in body["runnable"] if m["name"] == "msp")
+    assert msp["requires"] == ["text", "token_logprobs"]
+    assert msp["servable"] is True
+    assert body["profile"] is True
+    assert (body["choice"]["method"], body["choice"]["tier"]) == ("msp", "1")
+
+
+def test_methods_for_text_only_access_lists_no_logprob_methods(profiles: Path) -> None:
+    del profiles
+    r = client.get("/methods", params={"model": "tiny", "access": "text_only"})
+    assert r.status_code == 200
+    body = r.json()
+    assert all("token_logprobs" not in m["requires"] for m in body["runnable"])
+    assert "verbalized_2s" in [m["name"] for m in body["runnable"]]
+    # The tiny profile (likelihood_mean, logprobs, schema 1) has no tier for text_only.
+    assert body["choice"] is None
+    assert "no budget tiers" in body["reason"]
+
+
+def test_methods_for_an_unknown_model_shows_the_fallback_vote(profiles: Path) -> None:
+    save_profile(make_profile(name="a", method="msp"), profiles / "a.json")
+    r = client.get("/methods", params={"model": "org/new-model", "access": "logprobs"})
+    assert r.status_code == 200
+    choice = r.json()["choice"]
+    # tiny and a: one vote each; the tie goes to the cheaper method, then to the name.
+    assert choice["fallback"] is True
+    assert choice["calibrated"] is False
+    assert choice["method"] == "likelihood_mean"
+    assert sorted(choice["evidence"]) == ["a: msp", "tiny: likelihood_mean"]
+
+
+@pytest.mark.usefixtures("profiles")
+def test_methods_for_an_unknown_short_name_returns_404() -> None:
+    assert client.get("/methods", params={"model": "nope"}).status_code == 404

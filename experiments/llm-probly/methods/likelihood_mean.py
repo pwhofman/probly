@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from methods._cache_baselines import record
+
 if TYPE_CHECKING:
     from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
@@ -20,13 +22,9 @@ def score(
     model: PreTrainedModel | None = None,
     tok: PreTrainedTokenizerBase | None = None,
 ) -> dict[str, Any]:
-    """Uncertainty = minus the mean log likelihood of the greedy answer."""
-    return {
-        "method": NAME,
-        "model": rows[0]["model"],
-        "answer": "greedy",
-        "ids": [row["id"] for row in rows],
-        "uncertainty": [-row["greedy_ll_mean"] for row in rows],
-        "failed": [False] * len(rows),
-        "seconds_per_question": 0.0,  # computed during generation, no extra cost
-    }
+    """Uncertainty = minus the mean log likelihood of the greedy answer.
+
+    An answer without scored tokens is failed (``record``), not scored as certain.
+    """
+    values = [-row["greedy_ll_mean"] if row["greedy_token_logprobs"] else None for row in rows]
+    return record(NAME, rows, values)

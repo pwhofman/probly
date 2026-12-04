@@ -96,3 +96,19 @@ def test_main_prints_summary_info_and_skipped_files(
     assert "1 candidate methods" in out
     assert "msp" in out
     assert "skipped broken: no file yet" in out
+
+
+def test_failed_rows_rank_most_uncertain(run: Path) -> None:
+    # msp is unbounded: the stored placeholder 1.0 would rank the failed row as fairly certain.
+    uncertainty = [5.0, 2.0, 1.0, *[3.0] * 7]
+    failed = [False, False, True, *[False] * 7]
+    write(run, "msp", uncertainty, failed=failed)
+    table = load_score_table("m", n=10, results_root=run.parents[1], rows=ROWS)
+    assert table.scores.loc[2, "msp"] > table.scores["msp"].drop(index=2).max()
+    assert table.info.loc["msp", "failed_fraction"] == pytest.approx(0.1)
+
+
+def test_failed_rows_keep_the_placeholder_on_a_scale_up_to_one(run: Path) -> None:
+    write(run, "p_true_zeroshot", [0.2, 1.0, *[0.5] * 8], failed=[False, True, *[False] * 8], probability=True)
+    table = load_score_table("m", n=10, results_root=run.parents[1], rows=ROWS)
+    assert table.scores.loc[1, "p_true_zeroshot"] == 1.0
