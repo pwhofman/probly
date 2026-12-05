@@ -78,6 +78,7 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 | date | decision | why | where |
 |---|---|---|---|
 | 4 Dec | `run_name` of a config calls `results_run_name` (Person C), and `embedding_model` is a config key. Sweeps over any semantic setting now work; only runs that are really the same (e.g. NLI backend with two embedding thresholds) are rejected. | Before, every NLI setup and every embedding threshold shared one folder (G6), so the config had to reject those sweeps. | config-run-name PR, [pipeline.md](pipeline.md#configs) |
+| 4 Dec | Generation settings (temperature, top_p, top_k, repetition_penalty, max_new_tokens, num_samples, seed) are config keys; unset = the model's default (#141). Settings that differ from the defaults go into the cache file and results folder name as a generation tag (`_gen-t0.5-k20`); a v3 cache with other recorded settings stops the run. | Different settings give different answers, so they must never share a cache or a results folder (plan 4.6); a tag that lists only the changed values keeps today's paths for the defaults. v2 caches record no settings and cannot be checked; support levels mark them for rescoring. | config-generation PR, [pipeline.md](pipeline.md#configs) |
 
 ## Support levels
 

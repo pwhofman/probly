@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from common import data, io
-from common.config import nli_settings, run_name
+from common.config import gen_tag, nli_settings, run_name
 from common.data import cache_path, load_jsonl
 from common.nli_matrix import NliSettings, cached_nli_seconds, count_cached_questions, nli_cache_path
 
@@ -153,7 +153,7 @@ def estimate_runs(
     for config, methods in runs:
         n = config["n"]
         notes: list[str] = []
-        data_file = cache_path(config["model"], n, config["dataset"])
+        data_file = cache_path(config["model"], n, config["dataset"], gen_tag=gen_tag(config))
         exists = data_file.exists() or data_file in made
 
         generation: float | None = 0.0
