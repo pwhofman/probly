@@ -36,12 +36,12 @@ def test_a_value_equal_to_the_default_adds_no_tag():
 
 
 def test_non_default_settings_get_their_own_folder_and_cache():
-    config = one(temperature=0.5, top_k=20)
-    assert generation_overrides(config) == {"temperature": 0.5, "top_k": 20}
+    config = one(temperature=0.5, top_k=5)  # qwen0.5b's own top_k is 20 (models.yaml)
+    assert generation_overrides(config) == {"temperature": 0.5, "top_k": 5}
     assert generation_settings(config)[0].temperature == 0.5
-    assert gen_tag(config) == "t0.5-k20"
-    assert run_name(config) == "qwen0.5b/triviaqa_5_gen-t0.5-k20"
-    assert cache_path("qwen0.5b", 5, gen_tag="t0.5-k20").name == "triviaqa_5_gen-t0.5-k20.jsonl"
+    assert gen_tag(config) == "t0.5-k5"
+    assert run_name(config) == "qwen0.5b/triviaqa_5_gen-t0.5-k5"
+    assert cache_path("qwen0.5b", 5, gen_tag="t0.5-k5").name == "triviaqa_5_gen-t0.5-k5.jsonl"
     assert run_name(one(seed=7, semantic_backend="embedding")) == "qwen0.5b/triviaqa_5_embedding_gen-seed7"
 
 

@@ -49,24 +49,28 @@ models:
     size: 1.7B
     status: benchmarked
     license: apache-2.0
+    generation: {top_k: 50}  # transformers' default top-k, which the v2 caches used (SmolLM2 sets none)
   qwen0.5b:
     hf_id: Qwen/Qwen2.5-0.5B-Instruct
     family: qwen2.5
     size: 0.5B
     status: benchmarked
     license: apache-2.0
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.1}  # Qwen's own sampling defaults, as in the v2 caches
   qwen1.5b:
     hf_id: Qwen/Qwen2.5-1.5B-Instruct
     family: qwen2.5
     size: 1.5B
     status: benchmarked
     license: apache-2.0
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.1}  # Qwen's own sampling defaults, as in the v2 caches
   qwen3b:
     hf_id: Qwen/Qwen2.5-3B-Instruct
     family: qwen2.5
     size: 3B
     status: benchmarked
     license: qwen-research
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.05}  # Qwen's own sampling defaults, as in the v2 caches
   qwen7b:
     hf_id: Qwen/Qwen2.5-7B-Instruct
     family: qwen2.5
@@ -74,6 +78,7 @@ models:
     status: benchmarked
     license: apache-2.0
     precision: float16  # only fits the 24 GB Mac in float16
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.05}  # Qwen's own sampling defaults, as in the v2 caches
 
   # Candidates for the cross-family runs (plan section 4.4).
   qwen3-1.7b:

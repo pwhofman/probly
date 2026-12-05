@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 
 from common import models
+from common.backends import generation_params
 from common.capabilities import Signal, signals_for
 from common.config import expand, read_config
 import pytest
@@ -125,3 +127,25 @@ def test_stop_strings_and_remote_code_have_safe_defaults():
     assert (spec.stop_strings, spec.trust_remote_code) == ((), False)
     text = "models:\n  m: {hf_id: a/b, family: f, size: 1B, license: x, stop_strings: [<|end|>]}\n"
     assert models.parse_models(text)["m"].stop_strings == ("<|end|>",)
+
+
+# transformers' own values for settings a model leaves unset (GenerationConfig._get_default_generation_params)
+HF_DEFAULTS = {"top_p": 1.0, "top_k": 50, "repetition_penalty": 1.0}
+
+
+@pytest.mark.parametrize(
+    "meta", sorted((CONFIGS.parent / "data").glob("*/*.meta.json")), ids=lambda p: p.parent.name + "/" + p.name
+)
+def test_default_generation_reproduces_the_stored_caches(meta):
+    """Without overrides, a benchmarked model samples like the cache it already has (no tag, no mismatch)."""
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    settings = data.get("settings", {})
+    native = data.get("environment", {}).get("model_generation_config")
+    name = meta.parent.name
+    if native is None or name not in models.load_models():
+        pytest.skip("no recorded sampling settings or not a registry model")
+    used = settings.get("generation_params") or {
+        key: HF_DEFAULTS[key] if native.get(key) is None else native[key] for key in HF_DEFAULTS
+    } | {"temperature": settings["temperature"]}
+    params = generation_params(models.get_model(name)).as_dict()
+    assert {k: params[k] for k in used if k in params} == {k: v for k, v in used.items() if k in params}

@@ -130,18 +130,21 @@ answers, without generating again.
 
 ## Reproducing v2 caches
 
-The new project defaults (top_p 1.0, top_k 0, repetition_penalty 1.0) give different Qwen samples
-from today's caches, which used Qwen's own top_p 0.8, top_k 20 and penalty 1.1. Passing those values
-explicitly must reproduce `data/qwen0.5b/triviaqa_5.jsonl`:
+The v2 caches were sampled with each model's own `generation_config`: Qwen 0.5B and 1.5B with
+top_p 0.8, top_k 20, repetition_penalty 1.1, Qwen 3B and 7B with penalty 1.05, and SmolLM2-1.7B with
+transformers' default top_k 50 (its config sets none). Those values are the models' `generation:`
+entries in `models.yaml`, so a run without overrides samples like the stored cache: same file name, no
+tag, and `rescore_cache.py` can record the real settings without a mismatch.
+`tests/test_models.py` checks every stored `data/*/*.meta.json` against the registry.
 
-    uv run python -m scripts.generate --model qwen0.5b --n 5 --top-p 0.8 --top-k 20 --repetition-penalty 1.1
+    uv run python -m scripts.generate --model qwen0.5b --n 5
 
-`tests/test_backends.py` checks the same on a tiny offline model: with the v2 parameters the backend
-gives the v2 code's greedy answer, samples and log-probs.
+reproduces `data/qwen0.5b/triviaqa_5.jsonl` (same answers; log-likelihoods within 3.3e-4 across
+macOS and Windows). `tests/test_backends.py` checks the same on a tiny offline model.
 
-Open decision for the team: new runs use the explicit defaults, so the existing Qwen results and
-new-family results come from the same sampling setup only after a Qwen rerun (planned for
-Qwen2.5-1.5B, person F, Day 4).
+New families get the project defaults (top_p 1.0, top_k 0, repetition_penalty 1.0) unless their entry
+says otherwise. Comparing a new family with Qwen under the same sampling needs a Qwen run with
+overrides, which `cache_tag` keeps apart from the default cache.
 
 ## Family quirks
 

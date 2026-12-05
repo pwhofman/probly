@@ -9,10 +9,8 @@ run.
 Cache v3 keeps every v2 field (with the same meaning: values of the distribution
 the token was sampled from) and adds the model's raw values as ``*_raw`` fields.
 The model is loaded through its backend (``configs/registry/models.yaml``), and every
-generation parameter is written to the meta file. To reproduce a v2 Qwen cache,
-pass Qwen's own sampling values::
-
-    uv run python -m scripts.generate --model qwen0.5b --n 5 --top-p 0.8 --top-k 20 --repetition-penalty 1.1
+generation parameter is written to the meta file. The benchmarked models' entries hold the
+sampling values of their v2 caches, so a run without overrides reproduces those caches.
 
 Run from ``experiments/llm-probly``::
 
