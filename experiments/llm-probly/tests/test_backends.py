@@ -144,7 +144,8 @@ def test_generation_params_precedence():
     spec = dataclasses.replace(SPEC, generation={"repetition_penalty": 1.1, "top_k": 20})
     params = generation_params(spec, top_k=5, temperature=None)
     assert params == GenerationParams(repetition_penalty=1.1, top_k=5)
-    assert generation_params(SPEC) == GenerationParams()
+    assert generation_params(dataclasses.replace(SPEC, generation={})) == GenerationParams()
+    assert generation_params(SPEC) == GenerationParams(top_p=0.8, top_k=20, repetition_penalty=1.1)  # Qwen 0.5B
     with pytest.raises(ValueError, match="unknown generation parameters"):
         GenerationParams().with_overrides(top_q=0.5)
 
@@ -204,8 +205,14 @@ def test_v3_rows_keep_the_v2_fields_and_the_baselines_read_them():
     assert v2_keys | {"samples", "samples_ll_mean", "samples_ll_sum"} <= set(row)
     assert row["greedy_ll_sum"] == pytest.approx(sum(row["greedy_token_logprobs"]))
     assert row["greedy_ll_sum_raw"] == pytest.approx(sum(row["greedy_token_logprobs_raw"]))
-    assert msp.score([row])["uncertainty"] == pytest.approx([-row["greedy_ll_sum"]])
-    assert likelihood_mean.score([row])["uncertainty"][0] == pytest.approx(-row["greedy_ll_mean"])
+    # A baseline may read the raw or the processed fields of a v3 row (it records which);
+    # a v2 row without raw fields must still work and give the processed value.
+    for plugin, key in ((msp, "greedy_ll_sum"), (likelihood_mean, "greedy_ll_mean")):
+        result = plugin.score([row])
+        source_key = f"{key}_raw" if result.get("logprob_source") == "raw" else key
+        assert result["uncertainty"][0] == pytest.approx(-row[source_key])
+        v2_row = {k: v for k, v in row.items() if not k.endswith("_raw")}
+        assert plugin.score([v2_row])["uncertainty"][0] == pytest.approx(-v2_row[key])
 
 
 def test_stop_strings_cut_the_answer_and_its_scores():
