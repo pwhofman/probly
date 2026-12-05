@@ -53,6 +53,23 @@ def signals_for(access: str) -> frozenset[Signal]:
     return ACCESS_SIGNALS[access]
 
 
+def access_level(signals: frozenset[Signal]) -> str | None:
+    """The highest access level whose methods can all run with these signals.
+
+    ``HIDDEN_STATES`` is left out of the comparison: it is declared but no method reads it
+    and no backend extracts it yet, so a local model (white box without hidden states) is
+    still ``white_box``.
+
+    Args:
+        signals: What a model's backend provides (``common.models.model_signals``).
+
+    Returns:
+        ``text_only``, ``logprobs`` or ``white_box``; ``None`` if not even ``text_only`` fits.
+    """
+    fitting = [level for level, bundle in ACCESS_SIGNALS.items() if bundle - {Signal.HIDDEN_STATES} <= signals]
+    return fitting[-1] if fitting else None
+
+
 @dataclass(frozen=True)
 class Cost:
     """Cost per question in generation-pass equivalents, split by source."""

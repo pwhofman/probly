@@ -120,3 +120,28 @@ def test_config_nli_keys_default_and_check(tmp_path):
     path.write_text("model: qwen0.5b\ndataset: triviaqa\nn: 5\nnli_use_question: maybe\n")
     with pytest.raises(TypeError, match="nli_use_question"):
         run_benchmark.load_config(str(path))
+
+
+def test_cli_methods_by_model_uses_its_backend_signals(capsys):
+    # ollama-qwen0.5b: openai_compat backend, text only by default -> no log-prob method.
+    cli.main(["methods", "--model", "ollama-qwen0.5b", "--json"])
+    names = {m["name"] for m in json.loads(capsys.readouterr().out)}
+    assert {"verbalized_2s", "lexical_similarity"} <= names
+    assert not names & {"msp", "likelihood_mean", "p_true_zeroshot", "mean_token_entropy"}
+
+
+def test_cli_methods_by_model_for_a_local_model_includes_white_box(capsys):
+    cli.main(["methods", "--model", "qwen0.5b", "--max-cost", "1"])
+    out = capsys.readouterr().out
+    assert out.startswith("qwen0.5b (hf backend):")
+    assert "mean_token_entropy" in out
+
+
+def test_cli_methods_unknown_model_exits_with_the_known_names():
+    with pytest.raises(SystemExit, match="unknown model 'nope'"):
+        cli.main(["methods", "--model", "nope"])
+
+
+def test_cli_methods_model_and_access_are_exclusive():
+    with pytest.raises(SystemExit):
+        cli.main(["methods", "--model", "qwen0.5b", "--access", "text_only"])

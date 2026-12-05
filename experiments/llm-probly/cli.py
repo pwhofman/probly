@@ -29,7 +29,7 @@ import json
 import sys
 
 from common.capabilities import Signal
-from common.registry import ACCESS_LEVELS, FAMILIES, candidates
+from common.registry import ACCESS_LEVELS, FAMILIES, candidates, runnable
 
 # command -> module whose main() reads sys.argv; imported only when used, because
 # generate and label import torch and transformers.
@@ -47,8 +47,25 @@ STEP_COMMANDS = {
 
 
 def methods_command(args: argparse.Namespace) -> None:
-    """Print the registered methods, cheapest first, optionally filtered."""
-    specs = candidates(access=args.access, max_cost=args.max_cost, family=args.family)
+    """Print the registered methods, cheapest first, optionally filtered.
+
+    With ``--model``, the filter is the model's signals from ``configs/registry/models.yaml``
+    (its ``signals`` entry, else its backend's default) instead of an access level.
+    """
+    if args.model is not None:
+        from common.models import get_model, model_signals  # noqa: PLC0415  (reads the yaml only when asked)
+
+        try:
+            spec = get_model(args.model)
+        except KeyError as err:
+            sys.exit(str(err).strip("'\""))
+        signals = model_signals(spec)
+        specs = runnable(signals, max_cost=args.max_cost, family=args.family)
+        if not args.json:
+            names = ", ".join(sorted(signal.value for signal in signals))
+            print(f"{spec.name} ({spec.backend} backend): {names}\n")
+    else:
+        specs = candidates(access=args.access, max_cost=args.max_cost, family=args.family)
     if args.json:
         print(json.dumps([spec.to_dict() for spec in specs], indent=2))
         return
@@ -157,7 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     plan.set_defaults(handler=plan_command)
 
     methods = sub.add_parser("methods", help="list the method registry (family, access, cost)")
-    methods.add_argument("--access", default="white_box", choices=ACCESS_LEVELS, help="model access you have")
+    which = methods.add_mutually_exclusive_group()
+    which.add_argument("--access", default="white_box", choices=ACCESS_LEVELS, help="model access you have")
+    which.add_argument("--model", help="a model of configs/registry/models.yaml: filter by its signals")
     methods.add_argument("--max-cost", type=float, default=float("inf"), help="generation passes per question")
     methods.add_argument("--family", choices=FAMILIES)
     methods.add_argument("--json", action="store_true", help="print JSON instead of a table")
