@@ -494,3 +494,44 @@ def test_methods_for_an_unknown_model_shows_the_fallback_vote(profiles: Path) ->
 @pytest.mark.usefixtures("profiles")
 def test_methods_for_an_unknown_short_name_returns_404() -> None:
     assert client.get("/methods", params={"model": "nope"}).status_code == 404
+
+
+def test_registered_model_without_a_profile_gets_the_fallback_with_its_hf_id(
+    profiles: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # qwen3-1.7b is in configs/registry/models.yaml but has no profile: its Hugging Face id is
+    # loaded, and the vote runs (family qwen3 has no profiles, so every profile votes).
+    del profiles
+    calls: list[str] = []
+
+    def fake(model_id: str, _question: str) -> Generation:
+        calls.append(model_id)
+        return fake_generation(math.log(0.9))
+
+    monkeypatch.setattr("api.app.generate", fake)
+    r = client.post("/uncertainty", json={"question": "hi", "model": "qwen3-1.7b"})
+    assert r.status_code == 200
+    assert calls == ["Qwen/Qwen3-1.7B"]
+    assert (r.json()["method"], r.json()["fallback"]) == ("likelihood_mean", True)
+
+
+def test_same_family_profiles_vote_first(profiles: Path) -> None:
+    # Profiles named like registry entries: qwen0.5b (family qwen2.5) chose msp, smollm2 chose
+    # likelihood_mean. A new qwen2.5 model follows qwen0.5b.
+    save_profile(make_profile(name="qwen0.5b", method="msp"), profiles / "qwen0.5b.json")
+    save_profile(make_profile(name="smollm2"), profiles / "smollm2.json")
+    (profiles / "tiny.json").unlink()
+    choice = client.get("/methods", params={"model": "Qwen/Qwen2.5-1.5B-Instruct"}).json()["choice"]
+    # qwen1.5b is registered but has no profile in this folder, so it gets the vote.
+    assert choice["method"] == "msp"
+    assert choice["evidence"] == ["qwen0.5b: msp"]
+
+
+def test_text_only_backend_model_caps_the_access_level(profiles: Path) -> None:
+    # ollama-qwen0.5b (openai_compat, text only): the vote runs at text_only even if the caller
+    # asks for white_box, so no log-prob method is listed.
+    del profiles
+    body = client.get("/methods", params={"model": "ollama-qwen0.5b", "access": "white_box"}).json()
+    assert body["access"] == "text_only"
+    assert all("token_logprobs" not in m["requires"] for m in body["runnable"])
+    assert body["choice"] is None  # no profile picks a text_only method the API can compute
