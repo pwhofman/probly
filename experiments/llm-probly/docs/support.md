@@ -59,7 +59,7 @@ in `"nli"` (`deberta-large`, `embedding-all-mpnet-base-v2@0.9`, ...):
 ```python
 from common.support import record_check, record_semantic_probe
 
-record_check("qwen0.5b", "logprob_agreement", passed=True, value=3e-5, source="scripts/rescore.py")
+record_check("qwen0.5b", "logprob_agreement", passed=True, value=3e-5, source="scripts/rescore_cache.py")
 record_check("qwen0.5b", "label_check:triviaqa", passed=True, value=0.025, source="docs/data_and_labelling.md")
 record_semantic_probe("deberta-large", passed=True, source="common/semantic_checks.py")
 ```

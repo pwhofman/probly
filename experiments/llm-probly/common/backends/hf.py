@@ -207,6 +207,79 @@ class HFBackend:
             scores[cand] = float(logp[ids[len(prompt_ids)]])
         return scores
 
+    def teacher_force(
+        self, prompt: str, answers: list[str], n_tokens: list[int | None] | None = None
+    ) -> list[tuple[list[float], list[float]]]:
+        r"""Raw token log-probs and entropies of given answers to one user message, without generating.
+
+        Each answer is tokenized in context (prompt + answer, after the chat template) and scored
+        with one forward pass: the log-prob of every answer token under the model's own
+        next-token distribution, and that distribution's entropy. Used by
+        ``scripts/rescore_cache.py`` to add the raw fields of cache v3 to a v2 cache.
+
+        A stored text does not always show which tokens were scored: generation stops at the
+        first token that contains a newline, and that token can carry text too (``".\n"`` ends
+        the answer ``"Paris."`` without scoring the dot). When ``n_tokens`` gives the number of
+        tokens generation scored and the plain text has another number, the endings that
+        ``strip()`` can remove are tried (``_match_count``). If none matches, the plain text is
+        scored; the caller sees the count differ.
+        """
+        text, templated = render_prompt(self.tok, [{"role": "user", "content": prompt}], self.spec.chat_template_kwargs)
+        prompt_ids = self._ids(text, templated)
+        start = len(prompt_ids)
+        stops = stop_token_ids(self._stop_config, self.tok)
+        rows = []
+        for i, answer in enumerate(answers):
+            ids = self._ids(text + answer, templated)
+            if ids[:start] != prompt_ids:
+                msg = f"answer {answer!r} changes the tokens of the prompt for {self.spec.name}"
+                raise ValueError(msg)
+            wanted = n_tokens[i] if n_tokens is not None else None
+            if wanted is not None and len(ids) - start != wanted:
+                ids = self._match_count(text, answer, templated, prompt_ids, stops, wanted) or ids
+            rows.append(ids)
+
+        width = max(len(ids) for ids in rows)
+        pad = self.tok.pad_token_id if self.tok.pad_token_id is not None else 0
+        input_ids = torch.tensor([ids + [pad] * (width - len(ids)) for ids in rows], device=self.model.device)
+        mask = torch.tensor([[1] * len(ids) + [0] * (width - len(ids)) for ids in rows], device=self.model.device)
+        with torch.inference_mode():
+            logits = self.model(input_ids=input_ids, attention_mask=mask).logits.float()
+        results = []
+        for i, ids in enumerate(rows):
+            # the logits at position t predict token t + 1
+            step = torch.log_softmax(logits[i, start - 1 : len(ids) - 1], dim=-1)
+            target = torch.tensor(ids[start:], device=step.device, dtype=torch.long)
+            logprobs = step.gather(-1, target.unsqueeze(-1)).squeeze(-1)
+            results.append((logprobs.tolist(), _entropy(step).tolist()))
+        return results
+
+    def _match_count(
+        self, text: str, answer: str, templated: bool, prompt_ids: list[int], stops: set[int], wanted: int
+    ) -> list[int] | None:
+        r"""Prompt + answer ids with ``wanted`` answer tokens, from the text plus what ``strip()`` removed.
+
+        Two endings lose tokens from the stored text: a stop token that carries text (scored up
+        to the stop token of ``answer + "\n"``), and a trailing space at ``max_new_tokens``
+        that ``strip()`` dropped (``answer + " "``). ``None`` if neither gives ``wanted`` tokens.
+        """
+        start = len(prompt_ids)
+        for suffix in ("\n", " "):
+            ended = self._ids(text + answer + suffix, templated)
+            cut = next((j for j in range(start, len(ended)) if ended[j] in stops), len(ended))
+            if ended[:start] == prompt_ids and cut - start == wanted:
+                return ended[:cut]
+        return None
+
+    def answer_tokens(self, prompt: str, answer: str) -> list[str]:
+        """The tokens of ``answer`` after its prompt, as the tokenizer splits it (for reports)."""
+        text, templated = render_prompt(self.tok, [{"role": "user", "content": prompt}], self.spec.chat_template_kwargs)
+        start = len(self._ids(text, templated))
+        return [str(t) for t in self.tok.convert_ids_to_tokens(self._ids(text + answer, templated)[start:])]
+
+    def _ids(self, text: str, templated: bool) -> list[int]:
+        return encode(self.tok, text, templated=templated, device="cpu")["input_ids"][0].tolist()
+
     def hidden_states(self, text: str) -> Any:  # noqa: ANN401, ARG002
         """Not provided yet (declared in the protocol for later methods)."""
         raise UnsupportedSignalError(self.spec.name, Signal.HIDDEN_STATES)
