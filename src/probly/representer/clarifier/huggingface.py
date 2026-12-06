@@ -45,6 +45,8 @@ class HFQuestionClarifier(HFTextGenerationSampler):
         generation_config: GenerationConfig | None = None,
         with_log_likelihood: bool = True,
         length_normalization: bool = True,
+        add_special_tokens: bool | None = None,
+        log_likelihood_source: str = "processed",
         clarification_prompt: str = CLARIFICATION_PROMPT,
     ) -> None:
         """Initialize the question clarifier.
@@ -65,6 +67,10 @@ class HFQuestionClarifier(HFTextGenerationSampler):
             generation_config: Optional generation config for less common generation options.
             with_log_likelihood: Whether to compute generated-sequence log likelihoods.
             length_normalization: Whether log likelihoods should be averaged over scored tokens.
+            add_special_tokens: Whether the tokenizer adds special tokens to the prompt; ``None`` means only
+                without the chat template (see :class:`HFTextGenerationSampler`).
+            log_likelihood_source: ``"processed"`` or ``"raw"`` log likelihoods (see
+                :class:`HFTextGenerationSampler`).
             clarification_prompt: Prompt template used to turn each question into a clarification request. The
                 template must accept a ``question`` format field.
         """
@@ -83,6 +89,8 @@ class HFQuestionClarifier(HFTextGenerationSampler):
             generation_config=generation_config,
             with_log_likelihood=with_log_likelihood,
             length_normalization=length_normalization,
+            add_special_tokens=add_special_tokens,
+            log_likelihood_source=log_likelihood_source,
         )
         self.clarification_prompt = clarification_prompt
 
@@ -107,6 +115,8 @@ class HFQuestionClarifier(HFTextGenerationSampler):
         generation_config: GenerationConfig | None = None,
         with_log_likelihood: bool = True,
         length_normalization: bool = True,
+        add_special_tokens: bool | None = None,
+        log_likelihood_source: str = "processed",
         clarification_prompt: str = CLARIFICATION_PROMPT,
     ) -> Self:
         """Load a model by name and initialize a question clarifier.
@@ -130,6 +140,10 @@ class HFQuestionClarifier(HFTextGenerationSampler):
             generation_config: Optional generation config for less common generation options.
             with_log_likelihood: Whether to compute generated-sequence log likelihoods.
             length_normalization: Whether log likelihoods should be averaged over scored tokens.
+            add_special_tokens: Whether the tokenizer adds special tokens to the prompt; ``None`` means only
+                without the chat template (see :class:`HFTextGenerationSampler`).
+            log_likelihood_source: ``"processed"`` or ``"raw"`` log likelihoods (see
+                :class:`HFTextGenerationSampler`).
             clarification_prompt: Prompt template used to turn each question into a clarification request. The
                 template must accept a ``question`` format field.
 
@@ -159,6 +173,8 @@ class HFQuestionClarifier(HFTextGenerationSampler):
             generation_config=generation_config,
             with_log_likelihood=with_log_likelihood,
             length_normalization=length_normalization,
+            add_special_tokens=add_special_tokens,
+            log_likelihood_source=log_likelihood_source,
             clarification_prompt=clarification_prompt,
         )
 

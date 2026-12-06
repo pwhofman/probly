@@ -51,10 +51,13 @@ class FakeTokenizer:
         self.add_generation_prompt_calls.append(add_generation_prompt)
         return content
 
-    def __call__(self, prompts: list[str], *, return_tensors: str, padding: bool) -> dict[str, torch.Tensor]:
+    def __call__(
+        self, prompts: list[str], *, return_tensors: str, padding: bool, add_special_tokens: bool = True
+    ) -> dict[str, torch.Tensor]:
         """Tokenize prompts into deterministic token ids."""
         assert return_tensors == "pt"
         assert padding is True
+        assert isinstance(add_special_tokens, bool)
         self.raw_prompts.extend(prompts)
         encoded = [[10 + index for index, _word in enumerate(prompt.split())] for prompt in prompts]
         max_len = max(len(ids) for ids in encoded)

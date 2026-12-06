@@ -32,6 +32,7 @@ class FakeTokenizer:
         self.pad_token = pad_token
         self.chat_calls = 0
         self.add_generation_prompt_calls: list[bool] = []
+        self.add_special_tokens_calls: list[bool] = []
 
     @property
     def pad_token_id(self) -> int | None:
@@ -53,9 +54,12 @@ class FakeTokenizer:
         assert tokenize is False
         return interaction[-1]["content"]
 
-    def __call__(self, prompts: list[str], *, return_tensors: str, padding: bool) -> dict[str, torch.Tensor]:
+    def __call__(
+        self, prompts: list[str], *, return_tensors: str, padding: bool, add_special_tokens: bool = True
+    ) -> dict[str, torch.Tensor]:
         assert return_tensors == "pt"
         assert padding is True
+        self.add_special_tokens_calls.append(add_special_tokens)
         encoded = [[10 + idx for idx, _word in enumerate(prompt.split())] for prompt in prompts]
         max_len = max(len(ids) for ids in encoded)
         padded = []
@@ -83,6 +87,7 @@ class FakeGenerationOutput:
     sequences: torch.Tensor
     scores: tuple[torch.Tensor, ...]
     beam_indices: torch.Tensor | None = None
+    logits: tuple[torch.Tensor, ...] | None = None
 
 
 class FakeModel:
@@ -121,7 +126,8 @@ class FakeModel:
         second = torch.arange(batch_size, dtype=torch.long).reshape(batch_size, 1) + 200
         sequences = torch.cat((input_ids, first, second), dim=1)
         scores = (torch.zeros((batch_size, 256)), torch.zeros((batch_size, 256)))
-        return FakeGenerationOutput(sequences=sequences, scores=scores)
+        logits = (torch.ones((batch_size, 256)), torch.ones((batch_size, 256))) if kwargs.get("output_logits") else None
+        return FakeGenerationOutput(sequences=sequences, scores=scores, logits=logits)
 
     def compute_transition_scores(
         self,
@@ -132,6 +138,7 @@ class FakeModel:
         normalize_logits: bool = True,
     ) -> torch.Tensor:
         self.transition_score_calls += 1
+        self.scored_with = scores
         assert beam_indices is None
         assert normalize_logits is True
         return torch.full((sequences.shape[0], len(scores)), -0.5)
@@ -718,3 +725,34 @@ def test_load_model_leaves_encoder_decoder_tokenizer_padding_unchanged(monkeypat
     assert loaded_tokenizer is tokenizer
     assert tokenizer.padding_side == "right"
     assert tokenizer.pad_token is None
+
+
+def test_sampler_adds_no_special_tokens_after_the_chat_template() -> None:
+    tokenizer = FakeTokenizer()
+    HFTextGenerationSampler(model=FakeModel(), tokenizer=tokenizer, num_samples=1).represent(["prompt words"])
+    HFTextGenerationSampler(model=FakeModel(), tokenizer=tokenizer, num_samples=1, apply_chat_template=False).represent(
+        ["prompt words"]
+    )
+    HFTextGenerationSampler(model=FakeModel(), tokenizer=tokenizer, num_samples=1, add_special_tokens=True).represent(
+        ["prompt words"]
+    )
+    assert tokenizer.add_special_tokens_calls == [False, True, True]
+
+
+def test_sampler_scores_with_raw_logits_when_asked() -> None:
+    processed_model, raw_model = FakeModel(), FakeModel()
+    HFTextGenerationSampler(model=processed_model, tokenizer=FakeTokenizer(), num_samples=1).represent(["a b"])
+    HFTextGenerationSampler(
+        model=raw_model, tokenizer=FakeTokenizer(), num_samples=1, log_likelihood_source="raw"
+    ).represent(["a b"])
+    assert "output_logits" not in processed_model.generate_calls[0]
+    assert raw_model.generate_calls[0]["output_logits"] is True
+    assert all(torch.equal(t, torch.zeros((1, 256))) for t in processed_model.scored_with)
+    assert all(torch.equal(t, torch.ones((1, 256))) for t in raw_model.scored_with)
+
+
+def test_sampler_rejects_an_unknown_log_likelihood_source() -> None:
+    with pytest.raises(ValueError, match="log_likelihood_source"):
+        HFTextGenerationSampler(
+            model=FakeModel(), tokenizer=FakeTokenizer(), num_samples=1, log_likelihood_source="logits"
+        )
