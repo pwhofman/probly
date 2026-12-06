@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from api.fallback import fallback_vote, profile_pick
 from api.profiles import registry_entry
+from api.scoring import SCORERS
 from common.capabilities import Signal, access_level
 from common.models import get_model, model_signals
 from selector.profile import PROFILES_ROOT, Calibration, MethodChoice, Metrics, Profile, TierChoice, load_profile
@@ -33,23 +34,28 @@ SAVED = [load_profile(path) for path in sorted(PROFILES_ROOT.glob("*.json"))]
 
 
 def test_saved_profiles_vote_likelihood_mean_for_logprobs_access() -> None:
-    # As in plan 4.3: likelihood_mean is chosen on 0.5B and 1.5B; 3B chose p_true_zeroshot,
-    # 7B chose mean_token_entropy, which needs white_box access and so does not vote here.
+    # As in plan 4.3: likelihood_mean wins. With schema-2 profiles every model votes with its
+    # logprobs tier, so qwen7b (main choice mean_token_entropy, white box) votes likelihood_mean.
     vote = fallback_vote(SAVED, "logprobs")
     assert vote is not None
     assert vote.method == "likelihood_mean"
-    assert "qwen7b: no method fits" in vote.evidence
+    assert "qwen7b: likelihood_mean" in vote.evidence
+    assert "qwen3b: p_true_zeroshot" in vote.evidence
 
 
-def test_saved_profiles_with_budget_1_leave_out_p_true() -> None:
+def test_saved_profiles_with_budget_1_use_their_budget_1_tier() -> None:
     vote = fallback_vote(SAVED, "white_box", budget=1)
     assert vote is not None
     assert vote.method == "likelihood_mean"
-    assert "qwen3b: no method fits" in vote.evidence  # p_true_zeroshot costs 2
+    assert "qwen3b: mean_token_entropy" in vote.evidence  # its main choice p_true_zeroshot costs 2
 
 
-def test_saved_profiles_have_no_text_only_choice() -> None:
-    assert fallback_vote(SAVED, "text_only") is None
+def test_saved_profiles_text_only_choice_is_not_computable_by_the_api() -> None:
+    # The text_only tiers choose sample-based methods, which the API cannot compute yet.
+    assert fallback_vote(SAVED, "text_only", servable=SCORERS) is None
+    vote = fallback_vote(SAVED, "text_only")
+    assert vote is not None
+    assert vote.method == "lexical_similarity"
 
 
 def test_a_method_the_api_cannot_compute_does_not_win() -> None:
