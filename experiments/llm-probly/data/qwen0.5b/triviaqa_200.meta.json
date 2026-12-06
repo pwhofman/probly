@@ -1,17 +1,4 @@
 {
-  "settings": {
-    "cache_version": 2,
-    "model": "Qwen/Qwen2.5-0.5B-Instruct",
-    "dataset": "triviaqa",
-    "n": 200,
-    "seed": 42,
-    "precision": "float32",
-    "instruction": "Answer the following question with as few words as possible.",
-    "num_samples": 10,
-    "temperature": 0.7,
-    "max_new_tokens": 32,
-    "stop": "first newline or EOS; only tokens before the stop are scored"
-  },
   "environment": {
     "device": "cpu",
     "torch": "2.10.0",
@@ -27,5 +14,40 @@
   },
   "started": "2026-11-13T14:12:51+00:00",
   "finished": "2026-11-13T14:20:45+00:00",
-  "seconds_per_question_last_run": 2.37
+  "seconds_per_question_last_run": 2.37,
+  "rescored": {
+    "from_cache_version": 3,
+    "date": "2026-12-05T19:39:12+00:00",
+    "script": "scripts/rescore_cache.py",
+    "method": "teacher forcing of the stored texts, one forward pass per answer",
+    "device": "cpu",
+    "precision": "float32",
+    "torch": "2.10.0+cpu",
+    "transformers": "5.7.0",
+    "python": "3.13.3",
+    "machine": "Windows-11-10.0.26300-SP0",
+    "report": "triviaqa_200.rescore.json"
+  },
+  "settings": {
+    "cache_version": 3,
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "dataset": "triviaqa",
+    "n": 200,
+    "seed": 42,
+    "precision": "float32",
+    "instruction": "Answer the following question with as few words as possible.",
+    "backend": "hf",
+    "model_registry_entry": "qwen0.5b",
+    "generation_params": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "repetition_penalty": 1.1,
+      "max_new_tokens": 32,
+      "num_samples": 10
+    },
+    "ignored_generation_params": [],
+    "logprob_source": "processed_generated_raw_teacher_forced",
+    "stop": "first newline or EOS; only tokens before the stop are scored"
+  }
 }
