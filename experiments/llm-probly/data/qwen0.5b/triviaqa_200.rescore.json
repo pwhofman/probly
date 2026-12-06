@@ -1,0 +1,69 @@
+{
+  "cache": "triviaqa_200.jsonl",
+  "model": "qwen0.5b",
+  "generation_mismatch": {},
+  "rows": 200,
+  "greedy_token_count_mismatch": 0,
+  "sample_token_count_mismatch": 1,
+  "sample_token_count_unknown": 99,
+  "greedy_ll_mean": {
+    "n": 200,
+    "mean_raw": -0.606158,
+    "mean_processed": -0.611654,
+    "mean_raw_minus_processed": 0.005496,
+    "mean_abs_diff": 0.05525,
+    "max_abs_diff": 0.505894,
+    "spearman": 0.968046
+  },
+  "greedy_ll_sum": {
+    "n": 200,
+    "mean_raw": -6.683566,
+    "mean_processed": -6.831639,
+    "mean_raw_minus_processed": 0.148073,
+    "mean_abs_diff": 0.717907,
+    "max_abs_diff": 3.976865,
+    "spearman": 0.976475
+  },
+  "greedy_mean_token_entropy": {
+    "n": 200,
+    "mean_raw": 1.422484,
+    "mean_processed": 1.62367,
+    "mean_raw_minus_processed": -0.201186,
+    "mean_abs_diff": 0.206051,
+    "max_abs_diff": 0.840336,
+    "spearman": 0.978986
+  },
+  "samples_ll_mean": {
+    "n": 2000,
+    "mean_raw": -0.752677,
+    "mean_processed": -0.420025,
+    "mean_raw_minus_processed": -0.332652,
+    "mean_abs_diff": 0.333554,
+    "max_abs_diff": 8.367132,
+    "spearman": 0.914728
+  },
+  "token_count_mismatch_examples": [
+    {
+      "id": 77,
+      "answer": "sample 8",
+      "text": "Tallahassee",
+      "scored_in_generation": 3,
+      "teacher_forced": 4,
+      "tokens": [
+        "T",
+        "allah",
+        "as",
+        "see"
+      ]
+    }
+  ],
+  "logprob_agreement": {
+    "questions": 5,
+    "compared": 5,
+    "token_count_mismatch": 0,
+    "same_greedy_text_as_cache": 5,
+    "max_abs_diff": 1.3709068298339844e-05,
+    "tolerance": 0.0001,
+    "passed": true
+  }
+}

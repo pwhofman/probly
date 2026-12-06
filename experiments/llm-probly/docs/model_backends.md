@@ -125,8 +125,33 @@ v3 keeps every v2 field, so all methods keep reading old caches. New:
 `common.generation.generate_answers` (used by the API and the semantic demo) now returns the raw
 fields too, but keeps the v2 tokenization until those callers move to the backend.
 
-`scripts/rescore_cache.py` (Day 3) adds the raw fields to v2 caches by teacher forcing the stored
-answers, without generating again.
+## Rescoring v2 caches
+
+`scripts/rescore_cache.py` turns a v2 cache into v3 without generating anything: every stored answer
+(greedy and samples) is put after its prompt and scored with one forward pass
+(`HFBackend.teacher_force`). The v2 fields and labels stay untouched, so results computed from them do
+not change.
+
+    uv run python -m scripts.rescore_cache --model qwen0.5b --n 200
+    uv run python -m scripts.rescore_cache --model qwen0.5b --n 200 --dataset mmlu
+
+- A text does not always show which tokens generation scored: the answer stops at the first token
+  with a newline, and that token can carry text (`".\n"` ends `"Paris."` without scoring the dot).
+  The number of scored tokens is known from the cache (greedy: the token list; samples:
+  `ll_sum / ll_mean`), so a text whose plain tokenization gives another count is scored up to the
+  stop token of `text + "\n"` instead. Answers that match neither are counted in the report.
+- The cache must have been sampled with the settings of the model's `models.yaml` entry (see below),
+  because the v3 meta records those as `generation_params`. Otherwise the script stops; `--force`
+  rescores anyway and records the cache's real settings.
+- The meta becomes a v3 meta with `logprob_source: processed_generated_raw_teacher_forced` and a
+  `rescored` entry (date, device, versions); the old environment and run times are kept.
+- `<cache>.rescore.json` is the diff report: mean and largest |raw - processed| of `greedy_ll_mean`,
+  `greedy_ll_sum`, the mean token entropy and `samples_ll_mean`, their Spearman correlation, and the
+  token count mismatches.
+- `--verify K` (default 5) generates the greedy answer of the first K questions again and compares
+  its raw log-probs from generation with teacher forcing of the same text. The largest difference is
+  recorded as `logprob_agreement` in `results/validation/<model>.json` (`common.support`, passes at
+  most 1e-4).
 
 ## Reproducing v2 caches
 

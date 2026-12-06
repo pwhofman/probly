@@ -158,6 +158,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
     generation_config: GenerationConfig | None
     with_log_likelihood: bool
     length_normalization: bool
+    add_special_tokens: bool | None
+    log_likelihood_source: str
 
     def __init__(
         self,
@@ -175,6 +177,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
         generation_config: GenerationConfig | None = None,
         with_log_likelihood: bool = True,
         length_normalization: bool = True,
+        add_special_tokens: bool | None = None,
+        log_likelihood_source: str = "processed",
     ) -> None:
         """Initialize the text generation sampler.
 
@@ -195,6 +199,12 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
             generation_config: Optional generation config for less common generation options.
             with_log_likelihood: Whether to compute generated-sequence log likelihoods.
             length_normalization: Whether log likelihoods should be averaged over scored tokens.
+            add_special_tokens: Whether the tokenizer adds special tokens (such as BOS) to the prompt. ``None``
+                means ``False`` when the chat template was applied (templates that start with BOS would otherwise
+                get it twice) and ``True`` otherwise.
+            log_likelihood_source: ``"processed"`` scores tokens with the distribution they were sampled from
+                (after temperature, top-k/top-p and repetition penalty); ``"raw"`` with the model's own
+                next-token distribution (``output_logits``, before any logits processor).
         """
         if num_samples <= 0:
             msg = "num_samples must be positive."
@@ -211,6 +221,9 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
         if top_k is not None and top_k <= 0:
             msg = "top_k must be positive when provided."
             raise ValueError(msg)
+        if log_likelihood_source not in ("processed", "raw"):
+            msg = f"log_likelihood_source must be 'processed' or 'raw', not {log_likelihood_source!r}."
+            raise ValueError(msg)
 
         self.model = model
         self.tokenizer = tokenizer
@@ -226,6 +239,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
         self.generation_config = generation_config
         self.with_log_likelihood = with_log_likelihood
         self.length_normalization = length_normalization
+        self.add_special_tokens = add_special_tokens
+        self.log_likelihood_source = log_likelihood_source
 
     @classmethod
     def from_model_name(
@@ -248,6 +263,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
         generation_config: GenerationConfig | None = None,
         with_log_likelihood: bool = True,
         length_normalization: bool = True,
+        add_special_tokens: bool | None = None,
+        log_likelihood_source: str = "processed",
     ) -> Self:
         """Load a model by name and initialize a text generation sampler.
 
@@ -271,6 +288,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
             generation_config: Optional generation config for less common generation options.
             with_log_likelihood: Whether to compute generated-sequence log likelihoods.
             length_normalization: Whether log likelihoods should be averaged over scored tokens.
+            add_special_tokens: See :meth:`__init__`.
+            log_likelihood_source: See :meth:`__init__`.
 
         Returns:
             A sampler backed by the loaded model and tokenizer.
@@ -298,6 +317,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
             generation_config=generation_config,
             with_log_likelihood=with_log_likelihood,
             length_normalization=length_normalization,
+            add_special_tokens=add_special_tokens,
+            log_likelihood_source=log_likelihood_source,
         )
 
     @property
@@ -327,7 +348,10 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
         ]
 
     def _tokenize(self, prompts: Sequence[str]) -> dict[str, object]:
-        tokenized = self.tokenizer(prompts, return_tensors="pt", padding=True)
+        add_special_tokens = self.add_special_tokens
+        if add_special_tokens is None:
+            add_special_tokens = not self.apply_chat_template
+        tokenized = self.tokenizer(prompts, return_tensors="pt", padding=True, add_special_tokens=add_special_tokens)
         device = torch.device(self.model.device)
 
         if isinstance(tokenized, Mapping):
@@ -344,6 +368,8 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
             "return_dict_in_generate": True,
             "output_scores": self.with_log_likelihood,
         }
+        if self.with_log_likelihood and self.log_likelihood_source == "raw":
+            values["output_logits"] = True
         if self.temperature is not None:
             values["temperature"] = self.temperature
         if self.max_new_tokens is not None:
@@ -402,12 +428,14 @@ class HFTextGenerationSampler(Representer[Any, [TextGenerationInputs], torch.Ten
 
         sequences = outputs.sequences
         if self.with_log_likelihood:
-            if outputs.scores is None:
-                msg = "model.generate must return scores when output_scores=True."
+            raw = self.log_likelihood_source == "raw"
+            step_scores = getattr(outputs, "logits", None) if raw else outputs.scores
+            if step_scores is None:
+                msg = f"model.generate must return {'logits' if raw else 'scores'} for log likelihoods."
                 raise TypeError(msg)
             transition_scores = self.model.compute_transition_scores(
                 sequences,
-                outputs.scores,
+                step_scores,
                 beam_indices=getattr(outputs, "beam_indices", None),
                 normalize_logits=True,
             )

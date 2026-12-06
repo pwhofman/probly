@@ -1,0 +1,120 @@
+{
+  "cache": "triviaqa_200.jsonl",
+  "model": "qwen1.5b",
+  "generation_mismatch": {},
+  "rows": 200,
+  "greedy_token_count_mismatch": 0,
+  "sample_token_count_mismatch": 5,
+  "sample_token_count_unknown": 367,
+  "greedy_ll_mean": {
+    "n": 200,
+    "mean_raw": -0.474663,
+    "mean_processed": -0.43542,
+    "mean_raw_minus_processed": -0.039243,
+    "mean_abs_diff": 0.064077,
+    "max_abs_diff": 1.985829,
+    "spearman": 0.946631
+  },
+  "greedy_ll_sum": {
+    "n": 200,
+    "mean_raw": -2.93526,
+    "mean_processed": -2.444258,
+    "mean_raw_minus_processed": -0.491002,
+    "mean_abs_diff": 0.682636,
+    "max_abs_diff": 21.603642,
+    "spearman": 0.967084
+  },
+  "greedy_mean_token_entropy": {
+    "n": 200,
+    "mean_raw": 1.026671,
+    "mean_processed": 1.088307,
+    "mean_raw_minus_processed": -0.061636,
+    "mean_abs_diff": 0.069466,
+    "max_abs_diff": 0.433329,
+    "spearman": 0.988805
+  },
+  "samples_ll_mean": {
+    "n": 2000,
+    "mean_raw": -0.582638,
+    "mean_processed": -0.324289,
+    "mean_raw_minus_processed": -0.258349,
+    "mean_abs_diff": 0.262715,
+    "max_abs_diff": 5.910688,
+    "spearman": 0.896585
+  },
+  "token_count_mismatch_examples": [
+    {
+      "id": 29,
+      "answer": "sample 0",
+      "text": "Mao Zedong",
+      "scored_in_generation": 4,
+      "teacher_forced": 5,
+      "tokens": [
+        "M",
+        "ao",
+        "\u0120Z",
+        "ed",
+        "ong"
+      ]
+    },
+    {
+      "id": 29,
+      "answer": "sample 6",
+      "text": "Mao Zedong",
+      "scored_in_generation": 4,
+      "teacher_forced": 5,
+      "tokens": [
+        "M",
+        "ao",
+        "\u0120Z",
+        "ed",
+        "ong"
+      ]
+    },
+    {
+      "id": 29,
+      "answer": "sample 9",
+      "text": "Mao Zedong",
+      "scored_in_generation": 4,
+      "teacher_forced": 5,
+      "tokens": [
+        "M",
+        "ao",
+        "\u0120Z",
+        "ed",
+        "ong"
+      ]
+    },
+    {
+      "id": 111,
+      "answer": "sample 3",
+      "text": "Nero",
+      "scored_in_generation": 1,
+      "teacher_forced": 2,
+      "tokens": [
+        "N",
+        "ero"
+      ]
+    },
+    {
+      "id": 111,
+      "answer": "sample 7",
+      "text": "Nero",
+      "scored_in_generation": 1,
+      "teacher_forced": 2,
+      "tokens": [
+        "N",
+        "ero"
+      ]
+    }
+  ],
+  "logprob_agreement": {
+    "questions": 5,
+    "compared": 5,
+    "token_count_mismatch": 0,
+    "same_greedy_text_as_cache": 5,
+    "max_abs_diff": 8.881092071533203e-06,
+    "tolerance": 0.0001,
+    "passed": true
+  }
+}
