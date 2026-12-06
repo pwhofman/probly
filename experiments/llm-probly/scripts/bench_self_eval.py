@@ -15,17 +15,14 @@ import time
 
 from common import reflexive
 from common.data import load_data
+from common.models import hf_ids
 from methods import p_true_brainstorm, p_true_empirical, p_true_zeroshot
 from scripts.r3_methods import empirical_p_true
 import torch
 
 from probly.representer.sampler.huggingface import load_model
 
-MODELS = {
-    "qwen0.5b": "Qwen/Qwen2.5-0.5B-Instruct",
-    "qwen1.5b": "Qwen/Qwen2.5-1.5B-Instruct",
-    "qwen3b": "Qwen/Qwen2.5-3B-Instruct",
-}
+MODELS = hf_ids()  # short name -> Hugging Face id of the benchmarked models (configs/registry/models.yaml)
 
 
 def main() -> None:

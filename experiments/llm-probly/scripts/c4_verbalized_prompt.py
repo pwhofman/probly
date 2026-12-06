@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 from common.data import load_data
 from common.evaluate import bootstrap_auroc, evaluate, paired_bootstrap
 from common.io import RESULTS_ROOT, load_scores
+from common.models import hf_ids
 from common.verbalized import ASK, ASK_ANCHORED, verbalized_2s
 import torch
 
@@ -40,12 +41,7 @@ from probly.representer.sampler.huggingface import load_model
 if TYPE_CHECKING:
     from pathlib import Path
 
-MODELS = {
-    "qwen0.5b": "Qwen/Qwen2.5-0.5B-Instruct",
-    "qwen1.5b": "Qwen/Qwen2.5-1.5B-Instruct",
-    "qwen3b": "Qwen/Qwen2.5-3B-Instruct",
-    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
-}
+MODELS = hf_ids()  # short name -> Hugging Face id of the benchmarked models (configs/registry/models.yaml)
 SCALE = 10
 PROMPTS = {"plain100": ASK[100], "plain10": ASK[SCALE], "anchored": ASK_ANCHORED}
 """``plain100`` is the week 1 prompt; rerun it when the model runs with another precision or device than
