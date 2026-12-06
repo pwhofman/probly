@@ -77,11 +77,12 @@ Rules:
 
 The selector writes one file per model: `profiles/<model>.json`. The API and the demo
 only read this file, with `selector.profile.load_profile()`; they never run the selector.
-Example: `docs/profile_example_qwen1.5b.json` (real 1.5B numbers; the chosen method is only an example).
+Real profiles (schema 2): `profiles/*.json`. A schema-1 example that still loads: `docs/profile_example_qwen1.5b.json`
+(real 1.5B numbers; the chosen method is only an example).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | int | Format version, currently 1. The loader refuses other versions. |
+| `schema_version` | int | Format version, currently 2; version 1 files still load (no tiers, no support level). The loader refuses other versions. |
 | `model`, `model_id` | str | Short name (`qwen1.5b`) and Hugging Face id (`Qwen/Qwen2.5-1.5B-Instruct`). |
 | `dataset`, `n_questions` | str, int | Run the selector was fitted on (`triviaqa`, 200). |
 | `split_seed`, `calibration_size` | int, int | Calibration / held-out split (`selector.split`), so the result can be rebuilt. |
@@ -89,8 +90,9 @@ Example: `docs/profile_example_qwen1.5b.json` (real 1.5B numbers; the chosen met
 | `method.family` | str | `agreement` \| `self_eval` \| `baseline` \| `hybrid` (as in the plugins). |
 | `method.access` | str | `text_only` \| `logprobs` \| `white_box`, from `common/registry.py`. |
 | `method.cost` | float | Generation passes per question from `common/registry.py`: 1 = greedy answer only, +10 samples, +1 per extra call, +1 for an NLI pass. |
-| `method.parameters` | object | Settings the API needs to run the method, e.g. `{"n_samples": 10}`. For `stack`: `methods`, `weights`, `intercept`, `means`, `stds`. |
+| `method.parameters` | object | Settings the API needs to run the method, e.g. `{"n_samples": 10}`. For `stack`: `methods`, `weights`, `intercept` and per method `knots` (`x`, `y`: its quantile normalization). |
 | `method.probability` | bool | True if `1 - uncertainty` is already a probability of being correct. |
+| `method.support_level`, `method.support_ceiling` | int \| null | Support level 0-3 of the method on this model's run ([docs/support.md](docs/support.md)) when the profile was written, and the level it reaches once the pending checks are made. For `stack`: the lowest of its members. `null` in schema 1. |
 | `reason` | str | One sentence on why this method was chosen (shown in the demo). |
 | `calibration_metrics` | object | `auroc`, `auroc_low`, `auroc_high`, `prr`, `prr_low`, `prr_high` (95 % bootstrap) on the calibration part. |
 | `held_out_metrics` | object \| null | Same fields for the chosen method on the held-out part; filled by `selector.select --save` (`null` only in hand-made profiles). |
@@ -98,6 +100,8 @@ Example: `docs/profile_example_qwen1.5b.json` (real 1.5B numbers; the chosen met
 | `calibration.parameters` | object | `platt`: `a`, `b`. `isotonic`: `x` (increasing uncertainties), `y` (confidences). |
 | `calibration.ece_before`, `ece_after` | float \| null | ECE on the held-out part before and after calibration. |
 | `candidates` | object | Calibration-part metrics of every compared method, keyed by name (for the demo's comparison). |
+| `tiers` | object | Schema 2. Per access level (`text_only`, `logprobs`, `white_box`) and budget tier (`"1"`, `"2"`, `"11"`, `"12"`, `"13"`, `"inf"`): the selector's choice within that budget, or `null` if no method passes the quality guard. Each choice has `method`, `cost`, `auroc` (calibration part), `probability`, its own `calibration` and `support_level` / `support_ceiling`. The API serves a tier when the main choice does not fit the request (`selector.profile.tier_choice`). |
+| `cost_mode`, `min_auroc_low` | str, float | Schema 2. Cost mode (`aware` \| `budget` \| `ignore`) and quality guard (a method is chosen only if its AUROC interval lies above this, default 0.5) the selector ran with. |
 | `created_at` | str | UTC time the profile was written (ISO 8601). |
 
 To turn a raw score into a confidence, the API calls `selector.profile.confidence(profile, uncertainty)`:
@@ -106,7 +110,13 @@ To turn a raw score into a confidence, the API calls `selector.profile.confidenc
 - `isotonic`: linear interpolation of `(x, y)`, constant outside the range
 - `none`: `1 - u` for probability methods; an error for raw scores (msp, SE, ...), which need calibration first
 
-Rules: fields are only added in a new `schema_version`; missing or unknown fields make `load_profile()` fail.
+For a `stack` profile, `u` is first computed from the members' raw scores with
+`selector.profile.stack_uncertainty(profile.method.parameters, scores)` (quantile knots, weights, sigmoid); it is
+already a probability, so the profile has no extra calibration map.
+
+Rules: fields are only added in a new `schema_version`; unknown fields make `load_profile()` fail, and the fields a
+version adds are optional when an older file is read. (`support_level` / `support_ceiling` were added to schema 2
+before any schema-2 profile was written.)
 
 ## Validation records
 
