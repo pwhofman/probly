@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from common.data import cache_path, load_jsonl
 from common.evaluate import kept_accuracy_curve
 from common.io import RESULTS_ROOT
+from common.models import load_models
 from common.summary import compare_models, find_models
 import matplotlib.pyplot as plt
 import numpy as np
@@ -56,7 +57,8 @@ STYLE = {
 OTHER = ("#8a8984", ".")  # any further method: gray, listed in the legend by name
 HIDDEN = {"dummy_random"}  # test plugin, not a real method
 DATASET_LABEL = {"triviaqa": "TriviaQA", "mmlu": "MMLU"}
-SIZE_LABEL = {"smollm135m": "135M", "qwen0.5b": "0.5B", "qwen1.5b": "1.5B", "qwen3b": "3B", "qwen7b": "7B"}
+SIZE_LABEL = {name: spec.size for name, spec in load_models().items()}
+"""Size label per model, from configs/registry/models.yaml (e.g. ``"1.7B"``)."""
 
 INK = "#0b0b0b"
 INK_2 = "#52514e"

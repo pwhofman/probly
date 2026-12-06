@@ -73,9 +73,22 @@ PR that carries them. PR numbers refer to this fork (`elifkaracaa/probly`).
 | 3 Dec | Failed questions are ranked most uncertain in the ranking metrics (just above the largest real score); the stored placeholder 1.0 and the file contract stay. | 1.0 lies inside or below the range of unbounded scores (`msp`, SE, `eig_val_laplacian` >= 1), so a failed question looked certain there. Tables change only where such a method failed (none today). | evaluation PR, [pipeline.md](pipeline.md#metrics) |
 | 3 Dec | AUROC uses `probly.metrics.roc_auc_score`; ECE keeps our binary-probability definition; AURC/PRR are pinned by a test. | probly's AUROC equals scikit-learn's on all 174 stored result files (max difference 2e-16); probly's ECE measures the winning-class confidence of a multi-class prediction; open upstream PR #688 may change `selective_prediction`. | evaluation PR |
 
+## Config and results folders
+
+| date | decision | why | where |
+|---|---|---|---|
+| 4 Dec | `run_name` of a config calls `results_run_name` (Person C), and `embedding_model` is a config key. Sweeps over any semantic setting now work; only runs that are really the same (e.g. NLI backend with two embedding thresholds) are rejected. | Before, every NLI setup and every embedding threshold shared one folder (G6), so the config had to reject those sweeps. | config-run-name PR, [pipeline.md](pipeline.md#configs) |
+| 4 Dec | Generation settings (temperature, top_p, top_k, repetition_penalty, max_new_tokens, num_samples, seed) are config keys; unset = the model's default (#141). Settings that differ from the defaults go into the cache file and results folder name as a generation tag (`_gen-t0.5-k20`); a v3 cache with other recorded settings stops the run. | Different settings give different answers, so they must never share a cache or a results folder (plan 4.6); a tag that lists only the changed values keeps today's paths for the defaults. v2 caches record no settings and cannot be checked; support levels mark them for rescoring. | config-generation PR, [pipeline.md](pipeline.md#configs) |
+
 ## Support levels
 
 | date | decision | why | where |
 |---|---|---|---|
 | 3 Dec | Support level 0-3 per method-model pair from automated checks only (`common/support.py`); every check is pass, fail or pending; the level counts passes only, the bracketed ceiling shows what pending checks hold back; README claim and report section are generated from it. | A level is a claim; "not implemented yet" must neither downgrade a full run silently nor count as validated (plan 4.5). | PR 3, [support.md](support.md) |
 | 3 Dec | Checks that need a model are recorded in `results/validation/<model>.json` (`record_check`); the existing sanity runs count as records. Semantic-model probe checks are LLM-independent: one shared file `semantic_models.json`, looked up with the tag each score record stores in `"nli"` (review #144). Log-prob agreement applies to every method that reads log-probs (not only the baselines); MMLU labels count as checked (exact letter). | One file format lets every person add their check without touching support.py; a method that reads log-probs depends on them as much as a baseline does. | PR 3 |
+
+## Model order and labels
+
+| date | decision | why | where |
+|---|---|---|---|
+| 4 Dec | `MODEL_ORDER` (common/summary.py) and `SIZE_LABEL` (scripts/plot_results.py) come from the model registry (#141): the main family (Qwen2.5) first, then the others in registry order. | They were hand-written and out of date (`smollm135m` instead of `smollm2`, no label for `smollm2-1.7b`); new families need no code change. | model-order PR |

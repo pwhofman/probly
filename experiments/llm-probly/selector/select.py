@@ -305,6 +305,26 @@ def to_metrics(row: pd.Series) -> Metrics:
     return Metrics(**{key: round(float(row[key]), 4) for key in Metrics.__dataclass_fields__})
 
 
+def support_of(model: str, run: str, methods: list[str]) -> tuple[int, int]:
+    """Support level and ceiling of a method (one name) or a stack (its members) on a run.
+
+    A stack is only as supported as its weakest member, so it gets the lowest level and the
+    lowest ceiling of its members (``common.support.pair_support``).
+
+    Args:
+        model: Short model name.
+        run: Results folder, e.g. ``triviaqa_200``.
+        methods: The method, or the members of a stack.
+
+    Returns:
+        ``(level, ceiling)``, both in 0-3.
+    """
+    from common.support import pair_support  # noqa: PLC0415 - reads results and validation records
+
+    pairs = [pair_support(model, run, method) for method in methods]
+    return min(p.level for p in pairs), min(p.ceiling for p in pairs)
+
+
 def build_profile(
     selection: Selection,
     table: ScoreTable,
@@ -339,6 +359,7 @@ def build_profile(
     if model_id is None:
         result_file = RESULTS_ROOT / table.model / table.run / f"{selection.chosen}.json"
         model_id = json.loads(result_file.read_text())["model"]
+    level, ceiling = support_of(table.model, table.run, [selection.chosen])
     return Profile(
         model=table.model,
         model_id=model_id,
@@ -352,6 +373,8 @@ def build_profile(
             access=entry["access"],
             cost=float(entry["cost"]),
             probability=bool(table.info.loc[selection.chosen, "probability"]),
+            support_level=level,
+            support_ceiling=ceiling,
         ),
         reason=selection.reason,
         calibration_metrics=to_metrics(selection.ranking.loc[selection.chosen]),
@@ -457,6 +480,7 @@ def build_stack_profile(
         result_file = RESULTS_ROOT / table.model / table.run / f"{members[0]}.json"
         model_id = json.loads(result_file.read_text())["model"]
     levels = [registry[m]["access"] for m in members]
+    support_level, support_ceiling = support_of(table.model, table.run, members)
     return Profile(
         model=table.model,
         model_id=model_id,
@@ -471,6 +495,8 @@ def build_stack_profile(
             cost=float(combined_cost(members).total),
             parameters=report.parameters,
             probability=True,
+            support_level=support_level,
+            support_ceiling=support_ceiling,
         ),
         reason=reason,
         calibration_metrics=metrics["calibration"],
@@ -531,12 +557,15 @@ def fill_tiers(
                 held_out.correct,
                 probability=probability,
             )
+            level, ceiling = support_of(table.model, table.run, [method])
             tiers[access][key] = TierChoice(
                 method=method,
                 cost=float(DEFAULT_REGISTRY[method]["cost"]),
                 auroc=round(float(selection.ranking.loc[method, "auroc"]), 4),
                 probability=probability,
                 calibration=fitted,
+                support_level=level,
+                support_ceiling=ceiling,
             )
     return tiers
 

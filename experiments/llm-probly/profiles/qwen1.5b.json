@@ -11,7 +11,9 @@
     "access": "logprobs",
     "cost": 1.0,
     "parameters": {},
-    "probability": false
+    "probability": false,
+    "support_level": 0,
+    "support_ceiling": 0
   },
   "reason": "likelihood_mean (AUROC 0.768) is not significantly worse than the best, cocoa_p_true (difference -0.042, 95 % interval [-0.135, +0.051]), and costs 13x less.",
   "calibration_metrics": {
@@ -34,7 +36,7 @@
     "type": "platt",
     "parameters": {
       "a": 3.2251410090421535,
-      "b": -0.8012131666371369
+      "b": -0.801213166637137
     },
     "ece_before": null,
     "ece_after": 0.0949
@@ -161,12 +163,12 @@
       "prr_high": 0.6365
     },
     "eccentricity": {
-      "auroc": 0.6974,
-      "auroc_low": 0.58,
-      "auroc_high": 0.8031,
-      "prr": 0.4006,
-      "prr_low": 0.1317,
-      "prr_high": 0.613
+      "auroc": 0.695,
+      "auroc_low": 0.5797,
+      "auroc_high": 0.8022,
+      "prr": 0.3962,
+      "prr_low": 0.121,
+      "prr_high": 0.6115
     },
     "lexical_similarity": {
       "auroc": 0.6944,
@@ -185,6 +187,338 @@
       "prr_high": 0.2833
     }
   },
-  "schema_version": 1,
-  "created_at": "2026-11-28T11:51:52+00:00"
+  "tiers": {
+    "text_only": {
+      "1": null,
+      "2": null,
+      "11": {
+        "method": "p_true_empirical",
+        "cost": 11.0,
+        "auroc": 0.7362,
+        "probability": true,
+        "calibration": {
+          "type": "isotonic",
+          "parameters": {
+            "x": [
+              0.0,
+              0.09999999999999998,
+              0.5,
+              0.6,
+              1.0
+            ],
+            "y": [
+              0.5925925925925926,
+              0.13333333333333333,
+              0.13333333333333333,
+              0.12903225806451613,
+              0.12903225806451613
+            ]
+          },
+          "ece_before": 0.267,
+          "ece_after": 0.0134
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "12": {
+        "method": "p_true_empirical",
+        "cost": 11.0,
+        "auroc": 0.7362,
+        "probability": true,
+        "calibration": {
+          "type": "isotonic",
+          "parameters": {
+            "x": [
+              0.0,
+              0.09999999999999998,
+              0.5,
+              0.6,
+              1.0
+            ],
+            "y": [
+              0.5925925925925926,
+              0.13333333333333333,
+              0.13333333333333333,
+              0.12903225806451613,
+              0.12903225806451613
+            ]
+          },
+          "ece_before": 0.267,
+          "ece_after": 0.0134
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "13": {
+        "method": "p_true_empirical",
+        "cost": 11.0,
+        "auroc": 0.7362,
+        "probability": true,
+        "calibration": {
+          "type": "isotonic",
+          "parameters": {
+            "x": [
+              0.0,
+              0.09999999999999998,
+              0.5,
+              0.6,
+              1.0
+            ],
+            "y": [
+              0.5925925925925926,
+              0.13333333333333333,
+              0.13333333333333333,
+              0.12903225806451613,
+              0.12903225806451613
+            ]
+          },
+          "ece_before": 0.267,
+          "ece_after": 0.0134
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "inf": {
+        "method": "p_true_empirical",
+        "cost": 11.0,
+        "auroc": 0.7362,
+        "probability": true,
+        "calibration": {
+          "type": "isotonic",
+          "parameters": {
+            "x": [
+              0.0,
+              0.09999999999999998,
+              0.5,
+              0.6,
+              1.0
+            ],
+            "y": [
+              0.5925925925925926,
+              0.13333333333333333,
+              0.13333333333333333,
+              0.12903225806451613,
+              0.12903225806451613
+            ]
+          },
+          "ece_before": 0.267,
+          "ece_after": 0.0134
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      }
+    },
+    "logprobs": {
+      "1": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "2": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "11": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "12": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "13": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "inf": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      }
+    },
+    "white_box": {
+      "1": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "2": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "11": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "12": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "13": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      },
+      "inf": {
+        "method": "likelihood_mean",
+        "cost": 1.0,
+        "auroc": 0.7683,
+        "probability": false,
+        "calibration": {
+          "type": "platt",
+          "parameters": {
+            "a": 3.2251410090421535,
+            "b": -0.801213166637137
+          },
+          "ece_before": null,
+          "ece_after": 0.0949
+        },
+        "support_level": 0,
+        "support_ceiling": 0
+      }
+    }
+  },
+  "cost_mode": "aware",
+  "min_auroc_low": 0.5,
+  "schema_version": 2,
+  "created_at": "2026-12-06T12:27:04+00:00"
 }

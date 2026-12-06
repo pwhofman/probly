@@ -27,10 +27,14 @@ import torch
 
 from probly.representer.sampler.huggingface import load_model
 
+from .profiles import registry_entry
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from transformers import GenerationConfig, PreTrainedModel, PreTrainedTokenizerBase
+
+DTYPES = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 
 # Keep in sync with scripts/generate.py (TriviaQA-style prompt).
 INSTRUCTION = "Answer the following question with as few words as possible."
@@ -149,13 +153,20 @@ SCORERS: dict[str, Callable[[Generation], float | None]] = {
 def _load(model_id: str) -> tuple[PreTrainedModel, PreTrainedTokenizerBase, GenerationConfig]:
     """Load and cache the model, tokenizer and newline-stop generation config.
 
+    The precision is the model's default in ``configs/registry/models.yaml`` (e.g. float16
+    for qwen7b), so the API runs the model as its cache was made; float32 if the model is
+    not registered. Generation keeps the model's own config (cache v2, which the current
+    profiles were fitted on) until the profiles are rebuilt on cache-v3 results.
+
     Args:
         model_id: Hugging Face model id.
 
     Returns:
         A ``(model, tokenizer, generation_config)`` tuple.
     """
-    model, tok = load_model(model_id, model_kwargs={"dtype": torch.float32})
+    spec = registry_entry(model_id)
+    precision = spec.precision if spec is not None else "float32"
+    model, tok = load_model(model_id, model_kwargs={"dtype": DTYPES[precision]})
     model.eval()
     return model, tok, stop_at_newline_config(model, tok)
 

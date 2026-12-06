@@ -29,7 +29,7 @@ import json
 import sys
 
 from common.capabilities import Signal
-from common.registry import ACCESS_LEVELS, FAMILIES, candidates
+from common.registry import ACCESS_LEVELS, FAMILIES, candidates, runnable
 
 # command -> module whose main() reads sys.argv; imported only when used, because
 # generate and label import torch and transformers.
@@ -47,8 +47,25 @@ STEP_COMMANDS = {
 
 
 def methods_command(args: argparse.Namespace) -> None:
-    """Print the registered methods, cheapest first, optionally filtered."""
-    specs = candidates(access=args.access, max_cost=args.max_cost, family=args.family)
+    """Print the registered methods, cheapest first, optionally filtered.
+
+    With ``--model``, the filter is the model's signals from ``configs/registry/models.yaml``
+    (its ``signals`` entry, else its backend's default) instead of an access level.
+    """
+    if args.model is not None:
+        from common.models import get_model, model_signals  # noqa: PLC0415  (reads the yaml only when asked)
+
+        try:
+            spec = get_model(args.model)
+        except KeyError as err:
+            sys.exit(str(err).strip("'\""))
+        signals = model_signals(spec)
+        specs = runnable(signals, max_cost=args.max_cost, family=args.family)
+        if not args.json:
+            names = ", ".join(sorted(signal.value for signal in signals))
+            print(f"{spec.name} ({spec.backend} backend): {names}\n")
+    else:
+        specs = candidates(access=args.access, max_cost=args.max_cost, family=args.family)
     if args.json:
         print(json.dumps([spec.to_dict() for spec in specs], indent=2))
         return
@@ -64,20 +81,27 @@ def methods_command(args: argparse.Namespace) -> None:
 
 
 def cache_status(config: dict) -> str:
-    """``new``, ``exists``, or ``exists, float16 != float32`` when the cache was made with another precision."""
+    """``new``, ``exists``, or why an existing cache does not fit the config (precision, generation settings)."""
+    from common.config import gen_tag, generation_settings  # noqa: PLC0415
     from common.data import cache_path  # noqa: PLC0415
 
-    path = cache_path(config["model"], config["n"], config["dataset"])
+    path = cache_path(config["model"], config["n"], config["dataset"], gen_tag=gen_tag(config))
     if not path.exists():
         return "new"
     meta = path.with_name(path.name.removesuffix(".jsonl") + ".meta.json")
-    used = json.loads(meta.read_text())["settings"]["precision"] if meta.exists() else config["precision"]
-    return "exists" if used == config["precision"] else f"exists, {used} != {config['precision']} (run stops)"
+    settings = json.loads(meta.read_text())["settings"] if meta.exists() else {}
+    used = settings.get("precision", config["precision"])
+    if used != config["precision"]:
+        return f"exists, {used} != {config['precision']} (run stops)"
+    recorded = settings.get("generation_params")
+    if recorded is not None and recorded != generation_settings(config)[0].as_dict():
+        return "exists, other generation settings (run stops)"
+    return "exists"
 
 
 def plan_command(args: argparse.Namespace) -> None:
     """Print the runs a config describes and their time estimate, without running anything."""
-    from common.config import read_config, run_name, swept_keys  # noqa: PLC0415 - imports torch
+    from common.config import gen_tag, generation_settings, read_config, run_name, swept_keys  # noqa: PLC0415
     from common.data import cache_path  # noqa: PLC0415
     from scripts.generate import MODELS  # noqa: PLC0415
     from scripts.run_benchmark import limit_problem, load_runs  # noqa: PLC0415
@@ -94,8 +118,8 @@ def plan_command(args: argparse.Namespace) -> None:
         raise SystemExit(msg)
 
     swept = swept_keys(read_config(args.config))
-    caches = {(config["model"], config["dataset"], config["n"]) for config, _ in runs}
-    new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1]).exists())
+    caches = {(config["model"], config["dataset"], config["n"], gen_tag(config)) for config, _ in runs}
+    new = sorted(key for key in caches if not cache_path(key[0], key[2], key[1], gen_tag=key[3]).exists())
     print(f"{args.config}: {len(runs)} run(s)" + (f", sweep over {', '.join(swept)}" if swept else ""))
     print(f"generation caches: {len(caches)} needed, {len(caches) - len(new)} exist, {len(new)} to generate\n")
 
@@ -118,6 +142,12 @@ def plan_command(args: argparse.Namespace) -> None:
     for key, value in runs[0][0].items():
         if key not in swept:
             print(f"  {key}: {value}")
+    first = runs[0][0]
+    params = generation_settings(first)[0].as_dict()
+    print(
+        f"  generation of run 1 ({first['model']}, unset keys from models.yaml / project defaults): "
+        + ", ".join(f"{k}={v}" for k, v in params.items())
+    )
     print()
     problem = limit_problem(runs, args)
     print(f"cli run would stop: {problem}" if problem else "within the limits: cli run would start")
@@ -144,7 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     plan.set_defaults(handler=plan_command)
 
     methods = sub.add_parser("methods", help="list the method registry (family, access, cost)")
-    methods.add_argument("--access", default="white_box", choices=ACCESS_LEVELS, help="model access you have")
+    which = methods.add_mutually_exclusive_group()
+    which.add_argument("--access", default="white_box", choices=ACCESS_LEVELS, help="model access you have")
+    which.add_argument("--model", help="a model of configs/registry/models.yaml: filter by its signals")
     methods.add_argument("--max-cost", type=float, default=float("inf"), help="generation passes per question")
     methods.add_argument("--family", choices=FAMILIES)
     methods.add_argument("--json", action="store_true", help="print JSON instead of a table")

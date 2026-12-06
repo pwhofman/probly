@@ -1,0 +1,129 @@
+# Model registry: one entry per model that the experiments can load.
+#
+# The short name (the key) is used everywhere else: in configs/*.yaml, in data/<name>/ and
+# results/<name>/, and in profiles/<name>.json. Read through common/models.py, never parsed by hand.
+#
+# Keys per model (defaults below apply when a key is left out):
+#   hf_id                 Hugging Face repository id (backend hf, required there)
+#   model_id              the model name the server expects (backend openai_compat, required there)
+#   endpoint              base URL of an openai_compat server
+#   family                model family; models of one family share prompt quirks and selector fallback
+#   size                  label for tables and plots
+#   status                benchmarked: has caches and results; candidate: planned, not run yet
+#   gated                 true if the Hugging Face repository needs an access request
+#   license               licence id as stated on the model card
+#   precision             default precision (float32 | float16 | bfloat16); a config can override it
+#   backend               hf (transformers, local) or openai_compat (an OpenAI-compatible server such as Ollama)
+#   trust_remote_code     passed to from_pretrained; only for models whose code is not in transformers
+#   stop_strings          extra stop strings of the family, besides EOS and the newline tokens; the answer
+#                         and its scored tokens end before the first one
+#   chat_template_kwargs  extra keyword arguments for tokenizer.apply_chat_template
+#   signals               signals the model provides (common/capabilities.py Signal values); left out:
+#                         hf -> white box without hidden_states, openai_compat -> text only
+#   generation            overrides of the project's generation defaults (common/backends/base.py),
+#                         e.g. {repetition_penalty: 1.1}; a run config overrides these again
+#
+# Candidate ids and licences are confirmed on the Hub (4 Dec). Access: Gemma accepted, Llama pending.
+
+defaults:
+  status: candidate
+  gated: false
+  precision: float32
+  backend: hf
+  trust_remote_code: false
+  stop_strings: []
+  chat_template_kwargs: {}
+  generation: {}
+
+models:
+  # Benchmarked: the six models of scripts/generate.py before this file existed.
+  smollm2:
+    hf_id: HuggingFaceTB/SmolLM2-135M-Instruct
+    family: smollm2
+    size: 135M
+    status: benchmarked
+    license: apache-2.0
+  smollm2-1.7b:
+    hf_id: HuggingFaceTB/SmolLM2-1.7B-Instruct
+    family: smollm2
+    size: 1.7B
+    status: benchmarked
+    license: apache-2.0
+    generation: {top_k: 50}  # transformers' default top-k, which the v2 caches used (SmolLM2 sets none)
+  qwen0.5b:
+    hf_id: Qwen/Qwen2.5-0.5B-Instruct
+    family: qwen2.5
+    size: 0.5B
+    status: benchmarked
+    license: apache-2.0
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.1}  # Qwen's own sampling defaults, as in the v2 caches
+  qwen1.5b:
+    hf_id: Qwen/Qwen2.5-1.5B-Instruct
+    family: qwen2.5
+    size: 1.5B
+    status: benchmarked
+    license: apache-2.0
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.1}  # Qwen's own sampling defaults, as in the v2 caches
+  qwen3b:
+    hf_id: Qwen/Qwen2.5-3B-Instruct
+    family: qwen2.5
+    size: 3B
+    status: benchmarked
+    license: qwen-research
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.05}  # Qwen's own sampling defaults, as in the v2 caches
+  qwen7b:
+    hf_id: Qwen/Qwen2.5-7B-Instruct
+    family: qwen2.5
+    size: 7B
+    status: benchmarked
+    license: apache-2.0
+    precision: float16  # only fits the 24 GB Mac in float16
+    generation: {top_p: 0.8, top_k: 20, repetition_penalty: 1.05}  # Qwen's own sampling defaults, as in the v2 caches
+
+  # Candidates for the cross-family runs (plan section 4.4).
+  qwen3-1.7b:
+    hf_id: Qwen/Qwen3-1.7B
+    family: qwen3
+    size: 1.7B
+    license: apache-2.0
+    chat_template_kwargs:
+      enable_thinking: false  # otherwise the answer starts with a think block and hits the token limit
+  llama3.2-1b:
+    hf_id: meta-llama/Llama-3.2-1B-Instruct
+    family: llama3.2
+    size: 1B
+    gated: true
+    license: llama3.2
+  llama3.2-3b:
+    hf_id: meta-llama/Llama-3.2-3B-Instruct
+    family: llama3.2
+    size: 3B
+    gated: true
+    license: llama3.2
+  gemma3-1b:
+    hf_id: google/gemma-3-1b-it
+    family: gemma3
+    size: 1B
+    gated: true
+    license: gemma
+    precision: bfloat16  # float16 can overflow on Gemma
+  phi4-mini:
+    hf_id: microsoft/Phi-4-mini-instruct
+    family: phi4
+    size: 3.8B
+    license: mit
+    # transformers has this architecture built in; set trust_remote_code: true only if loading fails
+  olmo2-1b:
+    hf_id: allenai/OLMo-2-0425-1B-Instruct
+    family: olmo2
+    size: 1B
+    license: apache-2.0
+
+  # Text-only backend (plan section 4.4): a local Ollama server, no Hugging Face weights.
+  ollama-qwen0.5b:
+    backend: openai_compat
+    model_id: qwen2.5:0.5b
+    endpoint: http://localhost:11434/v1
+    family: qwen2.5
+    size: 0.5B
+    license: apache-2.0

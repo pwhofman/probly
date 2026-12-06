@@ -10,12 +10,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from datasets import load_dataset
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 DATASET_NAME = "mandarjoshi/trivia_qa"
 DATASET_CONFIG = "rc.nocontext"
@@ -120,9 +120,59 @@ def load_questions(dataset: str, num_questions: int, seed: int = DEFAULT_SEED) -
     return DATASETS[dataset](num_questions, seed=seed)
 
 
-def cache_path(model: str, n: int, dataset: str = "triviaqa", suffix: str = ".jsonl") -> Path:
-    """Path of a cache file, e.g. ``data/qwen0.5b/triviaqa_200.jsonl`` (``suffix=".meta.json"`` for the meta file)."""
-    return DATA_DIR / model / f"{dataset}_{n}{suffix}"
+GEN_PREFIX = "gen-"
+"""Start of the generation tag in cache and results folder names, e.g. ``triviaqa_200_gen-t0.5``."""
+
+_GEN_ABBREVIATIONS = {
+    "temperature": "t",
+    "top_p": "p",
+    "top_k": "k",
+    "repetition_penalty": "rp",
+    "max_new_tokens": "len",
+    "num_samples": "s",
+    "seed": "seed",
+}
+
+
+def cache_path(model: str, n: int, dataset: str = "triviaqa", suffix: str = ".jsonl", gen_tag: str = "") -> Path:
+    """Path of a cache file, e.g. ``data/qwen0.5b/triviaqa_200.jsonl`` (``suffix=".meta.json"`` for the meta file).
+
+    Args:
+        model: Short model name.
+        n: Number of questions.
+        dataset: Dataset name.
+        suffix: File ending, ``.jsonl`` for the cache itself.
+        gen_tag: Generation tag of a run with non-default generation settings
+            (:func:`generation_tag`); empty for the defaults.
+
+    Returns:
+        The path, e.g. ``data/qwen0.5b/triviaqa_200_gen-t0.5.jsonl`` with ``gen_tag="t0.5"``.
+    """
+    name = f"{dataset}_{n}_{GEN_PREFIX}{gen_tag}" if gen_tag else f"{dataset}_{n}"
+    return DATA_DIR / model / f"{name}{suffix}"
+
+
+def generation_tag(params: Mapping[str, Any], defaults: Mapping[str, Any], seed: int) -> str:
+    """Short tag of the generation settings that differ from the model's defaults.
+
+    Args:
+        params: The settings of the run (``GenerationParams.as_dict()``).
+        defaults: The model's default settings (models.yaml, then the project defaults).
+        seed: The run's seed.
+
+    Returns:
+        E.g. ``"t0.5-k20"`` for temperature 0.5 and top_k 20, ``""`` when nothing differs.
+    """
+    changed = {key: value for key, value in params.items() if defaults.get(key) != value}
+    if seed != DEFAULT_SEED:
+        changed["seed"] = seed
+    return "-".join(f"{_GEN_ABBREVIATIONS.get(key, key)}{value:g}" for key, value in sorted(changed.items()))
+
+
+def folder_gen_tag(folder: str) -> str:
+    """Generation tag of a results folder name: ``triviaqa_200_gen-t0.5`` -> ``t0.5``, ``triviaqa_200`` -> ``""``."""
+    last = folder.rsplit("_", 1)[-1]
+    return last.removeprefix(GEN_PREFIX) if last.startswith(GEN_PREFIX) else ""
 
 
 def load_data(model: str = "qwen0.5b", n: int = 50, dataset: str = "triviaqa") -> list[dict]:

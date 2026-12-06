@@ -1,10 +1,16 @@
-"""Generate the shared answer cache (cache v2) for any model and dataset.
+"""Generate the shared answer cache (cache v3) for any model and dataset.
 
 For every question we store one greedy answer (the answer that all methods
-judge) and 10 sampled answers, with their log likelihoods. Cache v2 also
-stores, for the greedy answer, the log probability and the entropy of every
-generated token, so the MSP / perplexity / mean token entropy baselines need
-no extra model run.
+judge) and 10 sampled answers, with their log likelihoods. For the greedy answer
+the cache also stores the log probability and the entropy of every generated
+token, so the MSP / perplexity / mean token entropy baselines need no extra model
+run.
+
+Cache v3 keeps every v2 field (with the same meaning: values of the distribution
+the token was sampled from) and adds the model's raw values as ``*_raw`` fields.
+The model is loaded through its backend (``configs/registry/models.yaml``), and every
+generation parameter is written to the meta file. The benchmarked models' entries hold the
+sampling values of their v2 caches, so a run without overrides reproduces those caches.
 
 Run from ``experiments/llm-probly``::
 
@@ -35,32 +41,31 @@ import platform
 import time
 from typing import TYPE_CHECKING
 
-from common.data import DATASETS, DEFAULT_SEED, INSTRUCTION, MMLU_INSTRUCTION, cache_path, load_jsonl, load_questions
-from common.generation import generate_answers, stop_at_newline_config
+from common.backends import generation_params, ignored_params, load_backend
+from common.data import (
+    DATASETS,
+    DEFAULT_SEED,
+    INSTRUCTION,
+    MMLU_INSTRUCTION,
+    cache_path,
+    generation_tag,
+    load_jsonl,
+    load_questions,
+)
+from common.models import get_model, hf_ids
 import torch
 import transformers
 from transformers import set_seed
 
-from probly.representer.sampler.huggingface import load_model
-
 if TYPE_CHECKING:
     from pathlib import Path
 
-MODELS = {
-    "smollm2": "HuggingFaceTB/SmolLM2-135M-Instruct",
-    "qwen0.5b": "Qwen/Qwen2.5-0.5B-Instruct",
-    "qwen1.5b": "Qwen/Qwen2.5-1.5B-Instruct",
-    "qwen3b": "Qwen/Qwen2.5-3B-Instruct",
-    "qwen7b": "Qwen/Qwen2.5-7B-Instruct",
-    # second model family: open weights, no Hugging Face login needed
-    "smollm2-1.7b": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
-}
+    from common.backends import Generation, GenerationParams
+
+MODELS = hf_ids(None)  # short name -> Hugging Face id of every hf model in configs/registry/models.yaml
 PRECISIONS = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 
-NUM_SAMPLES = 10
-TEMPERATURE = 0.7
-MAX_NEW_TOKENS = 32
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 def build_prompt(row: dict) -> str:
@@ -82,8 +87,46 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n", type=int, default=5, help="number of questions")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--device", default="cpu", help="cpu or mps (Apple GPU)")
-    parser.add_argument("--precision", choices=sorted(PRECISIONS), default="float32")
-    return parser.parse_args()
+    parser.add_argument(
+        "--precision", choices=sorted(PRECISIONS), default=None, help="default: the model's entry in models.yaml"
+    )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="replace a finished cache made with other generation settings"
+    )
+    gen = parser.add_argument_group("generation (default: models.yaml, then the project defaults)")
+    gen.add_argument("--temperature", type=float)
+    gen.add_argument("--top-p", type=float)
+    gen.add_argument("--top-k", type=int)
+    gen.add_argument("--repetition-penalty", type=float)
+    gen.add_argument("--max-new-tokens", type=int)
+    gen.add_argument("--num-samples", type=int)
+    args = parser.parse_args()
+    if args.precision is None:
+        args.precision = get_model(args.model).precision
+    return args
+
+
+def run_params(args: argparse.Namespace) -> GenerationParams:
+    """Generation parameters of this run: command line > models.yaml > project defaults."""
+    return generation_params(
+        get_model(args.model),
+        temperature=args.temperature,
+        top_p=args.top_p,
+        top_k=args.top_k,
+        repetition_penalty=args.repetition_penalty,
+        max_new_tokens=args.max_new_tokens,
+        num_samples=args.num_samples,
+    )
+
+
+def cache_tag(args: argparse.Namespace) -> str:
+    """Generation tag of the cache file name: the settings that differ from the model's defaults (``""`` if none).
+
+    A run with non-default settings writes ``<dataset>_<n>_gen-<tag>.jsonl`` and never
+    overwrites or resumes the default cache (``common.data.generation_tag``).
+    """
+    defaults = generation_params(get_model(args.model)).as_dict()
+    return generation_tag(run_params(args).as_dict(), defaults, args.seed)
 
 
 def settings(args: argparse.Namespace) -> dict:
@@ -96,10 +139,32 @@ def settings(args: argparse.Namespace) -> dict:
         "seed": args.seed,
         "precision": args.precision,
         "instruction": INSTRUCTION if args.dataset == "triviaqa" else f"{MMLU_INSTRUCTION} + LM-Polygraph prompt",
-        "num_samples": NUM_SAMPLES,
-        "temperature": TEMPERATURE,
-        "max_new_tokens": MAX_NEW_TOKENS,
+        "backend": get_model(args.model).backend,
+        "model_registry_entry": args.model,
+        "generation_params": run_params(args).as_dict(),
+        "ignored_generation_params": sorted(ignored_params(get_model(args.model).backend)),
+        "logprob_source": "raw_and_processed",
         "stop": "first newline or EOS; only tokens before the stop are scored",
+    }
+
+
+def cache_fields(greedy: Generation, samples: list[Generation]) -> dict:
+    """The answer fields of one cache row: the v2 fields (processed values) plus the raw ones."""
+    return {
+        "greedy_answer": greedy.text,
+        "greedy_ll_sum": greedy.ll_sum,
+        "greedy_ll_mean": greedy.ll_mean,
+        "greedy_token_logprobs": greedy.token_logprobs,
+        "greedy_token_entropies": greedy.token_entropies,
+        "samples": [s.text for s in samples],
+        "samples_ll_mean": [s.ll_mean for s in samples],
+        "samples_ll_sum": [s.ll_sum for s in samples],
+        "greedy_ll_sum_raw": greedy.ll_sum_raw,
+        "greedy_ll_mean_raw": greedy.ll_mean_raw,
+        "greedy_token_logprobs_raw": greedy.token_logprobs_raw,
+        "greedy_token_entropies_raw": greedy.token_entropies_raw,
+        "samples_ll_mean_raw": [s.ll_mean_raw for s in samples],
+        "samples_ll_sum_raw": [s.ll_sum_raw for s in samples],
     }
 
 
@@ -114,6 +179,26 @@ def check_resume(meta_path: Path, wanted: dict) -> None:
         raise SystemExit(msg)
 
 
+def check_finished(out_path: Path, meta_path: Path, wanted: dict, *, overwrite: bool) -> None:
+    """Stop before a finished cache is replaced by answers sampled with other generation settings.
+
+    A finished cache keeps its name when it is rescored to v3, so an untagged run must not
+    silently regenerate it with the new project defaults. Caches without recorded settings
+    (before v3) count as different.
+    """
+    if not out_path.exists() or overwrite:
+        return
+    old = json.loads(meta_path.read_text())["settings"] if meta_path.exists() else {}
+    recorded = old.get("generation_params")
+    if recorded != wanted["generation_params"]:
+        msg = (
+            f"{out_path} exists and was generated with {recorded or 'unrecorded (pre-v3)'} generation settings, "
+            f"not {wanted['generation_params']}. Set other values in the config (they give a tagged cache), "
+            "or pass --overwrite to replace it."
+        )
+        raise SystemExit(msg)
+
+
 def write_meta(meta_path: Path, run_settings: dict, extra: dict) -> None:
     """Write the meta file next to the cache."""
     meta = {"settings": run_settings, **extra}
@@ -124,12 +209,14 @@ def main() -> None:
     """Generate greedy answers and samples and write them as JSONL."""
     args = parse_args()
     model_name = MODELS[args.model]
-    out_path = cache_path(args.model, args.n, args.dataset)
-    partial_path = cache_path(args.model, args.n, args.dataset, suffix=".partial.jsonl")
-    meta_path = cache_path(args.model, args.n, args.dataset, suffix=".meta.json")
+    tag = cache_tag(args)
+    out_path = cache_path(args.model, args.n, args.dataset, gen_tag=tag)
+    partial_path = cache_path(args.model, args.n, args.dataset, suffix=".partial.jsonl", gen_tag=tag)
+    meta_path = cache_path(args.model, args.n, args.dataset, suffix=".meta.json", gen_tag=tag)
     partial_path.parent.mkdir(parents=True, exist_ok=True)
 
     run_settings = settings(args)
+    check_finished(out_path, meta_path, run_settings, overwrite=args.overwrite)
     if partial_path.exists():
         check_resume(meta_path, run_settings)
     done = {row["id"] for row in load_jsonl(partial_path)} if partial_path.exists() else set()
@@ -137,19 +224,18 @@ def main() -> None:
     questions = load_questions(args.dataset, args.n, seed=args.seed)
     print(f"{model_name} on {args.dataset}: {len(questions)} questions, {len(done)} already done", flush=True)
 
-    model, tok = load_model(model_name, model_kwargs={"dtype": PRECISIONS[args.precision]})
-    model = model.to(args.device)
-    model.eval()
-    gen_config = stop_at_newline_config(model, tok)
-
+    params = run_params(args)
+    backend = load_backend(args.model, device=args.device, precision=args.precision)
+    native = getattr(getattr(backend, "model", None), "generation_config", None)  # HF backend only
     environment = {
         "device": args.device,
         "torch": torch.__version__,
         "transformers": transformers.__version__,
         "python": platform.python_version(),
         "machine": platform.platform(),
+        # the model's own sampling defaults, for reference; generation uses generation_params
         "model_generation_config": {
-            k: getattr(gen_config, k, None) for k in ("top_p", "top_k", "repetition_penalty", "do_sample")
+            k: getattr(native, k, None) for k in ("top_p", "top_k", "repetition_penalty", "do_sample")
         },
     }
     started = datetime.now(UTC).isoformat(timespec="seconds")
@@ -162,39 +248,15 @@ def main() -> None:
             continue
         set_seed(args.seed + q["id"])  # reproducible samples per question
         prompt = build_prompt(q)
-        greedy = generate_answers(
-            model,
-            tok,
-            prompt,
-            num_return_sequences=1,
-            do_sample=False,
-            max_new_tokens=MAX_NEW_TOKENS,
-            generation_config=gen_config,
-        )[0]
-        samples = generate_answers(
-            model,
-            tok,
-            prompt,
-            num_return_sequences=NUM_SAMPLES,
-            do_sample=True,
-            temperature=TEMPERATURE,
-            max_new_tokens=MAX_NEW_TOKENS,
-            generation_config=gen_config,
-        )
+        greedy = backend.generate(prompt, params, n=1, do_sample=False)[0]
+        samples = backend.generate(prompt, params, n=params.num_samples, do_sample=True)
 
         row = {
             "id": q["id"],
             "dataset": args.dataset,
             "question": q["question"],
             "aliases": q["aliases"],
-            "greedy_answer": greedy["text"],
-            "greedy_ll_sum": greedy["ll_sum"],
-            "greedy_ll_mean": greedy["ll_mean"],
-            "greedy_token_logprobs": greedy["token_logprobs"],
-            "greedy_token_entropies": greedy["token_entropies"],
-            "samples": [s["text"] for s in samples],
-            "samples_ll_mean": [s["ll_mean"] for s in samples],
-            "samples_ll_sum": [s["ll_sum"] for s in samples],
+            **cache_fields(greedy, samples),
             "model": model_name,
         }
         with partial_path.open("a", encoding="utf-8") as f:

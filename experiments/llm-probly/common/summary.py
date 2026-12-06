@@ -11,6 +11,7 @@ import pandas as pd
 
 from common.evaluate import bootstrap_auroc, ece, evaluate, paired_bootstrap, ranking_uncertainty
 from common.io import RESULTS_ROOT, load_scores
+from common.models import get_model, model_names
 from common.registry import REGISTRY
 
 if TYPE_CHECKING:
@@ -58,11 +59,17 @@ PROBABILITY_METHODS = (
 )
 
 # Model sizes from small to large; the comparison table uses this column order.
-MODEL_ORDER = ("smollm135m", "smollm2", "qwen0.5b", "qwen1.5b", "qwen3b", "qwen7b")
+MAIN_FAMILY = "qwen2.5"
+"""Family of the main benchmark; its models come first in tables and plots."""
+
+MODEL_ORDER = tuple(
+    sorted(model_names(), key=lambda name: get_model(name).family != MAIN_FAMILY)  # stable: keeps the registry order
+)
+"""Models of ``configs/registry/models.yaml``: the main family first, then the others, each smallest first."""
 
 
 def model_key(model: str) -> tuple[int, str]:
-    """Sort key for models: the Qwen sizes in order (``MODEL_ORDER``), other families after them."""
+    """Sort key for models: ``MODEL_ORDER``, unknown names after them."""
     return (MODEL_ORDER.index(model), model) if model in MODEL_ORDER else (len(MODEL_ORDER), model)
 
 

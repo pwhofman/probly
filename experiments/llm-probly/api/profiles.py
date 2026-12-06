@@ -1,7 +1,8 @@
-"""Find the saved selector profile for a model.
+"""Find the saved selector profile and the registry entry of a model.
 
 The profile format and ``load_profile`` / ``confidence`` come from
-``selector.profile``. This module only decides which file to read.
+``selector.profile``; the registry is ``configs/registry/models.yaml``
+(``common.models``). This module only decides which entry to read.
 """
 
 from __future__ import annotations
@@ -9,8 +10,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from common.models import load_models
 from selector.profile import PROFILES_ROOT, Profile, load_profile
+
+if TYPE_CHECKING:
+    from common.models import ModelSpec
 
 
 def profiles_dir() -> Path:
@@ -63,3 +69,18 @@ def list_profiles() -> list[Profile]:
         except (ValueError, json.JSONDecodeError):
             continue
     return profiles
+
+
+def registry_entry(model: str) -> ModelSpec | None:
+    """The model's entry in ``configs/registry/models.yaml``, by short name or Hugging Face id.
+
+    Args:
+        model: Short name (``qwen3-1.7b``) or Hugging Face id (``Qwen/Qwen3-1.7B``).
+
+    Returns:
+        The entry, or ``None`` if the model is not registered.
+    """
+    models = load_models()
+    if model in models:
+        return models[model]
+    return next((spec for spec in models.values() if spec.hf_id == model), None)

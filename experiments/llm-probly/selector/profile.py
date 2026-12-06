@@ -75,6 +75,11 @@ class MethodChoice:
             For ``"stack"``: ``methods``, ``weights``, ``intercept`` and per method ``knots``
             (``x``, ``y``: its quantile normalization); see ``stack_uncertainty``.
         probability: True if ``1 - uncertainty`` is already a probability of being correct.
+        support_level: Support level (0-3, ``docs/support.md``) of this method on this model's
+            run when the profile was made; for a stack the lowest level of its members.
+            ``None`` in profiles made before support levels existed.
+        support_ceiling: The level it reaches once the pending checks are made (a failed check
+            caps it); ``None`` like ``support_level``.
     """
 
     name: str
@@ -83,6 +88,8 @@ class MethodChoice:
     cost: float
     parameters: dict[str, Any] = field(default_factory=dict)
     probability: bool = False
+    support_level: int | None = None
+    support_ceiling: int | None = None
 
 
 @dataclass
@@ -115,6 +122,8 @@ class TierChoice:
         auroc: Its AUROC on the calibration part.
         probability: True if ``1 - uncertainty`` is already a probability.
         calibration: Map from its raw uncertainty to a confidence, fitted like the main one.
+        support_level: Support level of the method on this model (see ``MethodChoice``).
+        support_ceiling: Level once the pending checks are made (see ``MethodChoice``).
     """
 
     method: str
@@ -122,6 +131,8 @@ class TierChoice:
     auroc: float
     probability: bool = False
     calibration: Calibration = field(default_factory=Calibration)
+    support_level: int | None = None
+    support_ceiling: int | None = None
 
 
 @dataclass
@@ -184,8 +195,18 @@ def validate_profile(profile: Profile) -> list[str]:
     problems.extend(_calibration_problems(profile.calibration))
     if profile.method.name == STACK:
         problems.extend(_stack_problems(profile.method.parameters))
+    problems.extend(_support_problems("method", profile.method.support_level, profile.method.support_ceiling))
     problems.extend(_tier_problems(profile.tiers))
     return problems
+
+
+def _support_problems(where: str, level: int | None, ceiling: int | None) -> list[str]:
+    """Check a support level and its ceiling: both unset, or 0 <= level <= ceiling <= 3."""
+    if level is None and ceiling is None:
+        return []
+    if level is None or ceiling is None or not 0 <= level <= ceiling <= 3:
+        return [f"{where}: support level {level} and ceiling {ceiling} must satisfy 0 <= level <= ceiling <= 3"]
+    return []
 
 
 def _tier_problems(tiers: dict[str, dict[str, TierChoice | None]]) -> list[str]:
@@ -201,6 +222,9 @@ def _tier_problems(tiers: dict[str, dict[str, TierChoice | None]]) -> list[str]:
                 problems.append(f"tiers[{access}][{key}]: {choice.method} costs {choice.cost:g}, above the tier")
             if choice is not None:
                 problems.extend(f"tiers[{access}][{key}]: {p}" for p in _calibration_problems(choice.calibration))
+                problems.extend(
+                    _support_problems(f"tiers[{access}][{key}]", choice.support_level, choice.support_ceiling)
+                )
     return problems
 
 
@@ -343,6 +367,8 @@ def _tier_from_dict(data: dict[str, Any] | None) -> TierChoice | None:
         auroc=float(data["auroc"]),
         probability=bool(data.get("probability", False)),
         calibration=Calibration(**data.get("calibration", {})),
+        support_level=data.get("support_level"),
+        support_ceiling=data.get("support_ceiling"),
     )
 
 
@@ -392,6 +418,10 @@ def main() -> None:
         f"calibration questions"
     )
     print(f"  calibration  {profile.calibration.type}")
+    if profile.method.support_level is not None:
+        level, ceiling = profile.method.support_level, profile.method.support_ceiling
+        cap = f" (reaches {ceiling} once the pending checks are made)" if ceiling != level else ""
+        print(f"  support      level {level}{cap}, see docs/support.md")
 
 
 if __name__ == "__main__":

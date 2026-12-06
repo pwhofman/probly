@@ -38,8 +38,15 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-from common.config import expand, read_config, run_name as config_run_name
-from common.data import cache_path, load_jsonl
+from common.config import (
+    expand,
+    gen_tag,
+    generation_overrides,
+    generation_settings,
+    read_config,
+    run_name as config_run_name,
+)
+from common.data import DEFAULT_SEED, cache_path, load_jsonl
 from common.estimate import check_limit, estimate_runs, format_seconds
 from common.io import RESULTS_ROOT, save_scores
 from common.nli_matrix import (
@@ -113,10 +120,23 @@ def run_script(module: str, *args: str) -> None:
 # ----- steps 1 and 2: data -------------------------------------------------
 
 
+def generation_flags(config: dict) -> list[str]:
+    """Command-line flags of scripts.generate for the config's generation settings and seed."""
+    flags = ["--seed", str(config.get("seed", DEFAULT_SEED))]
+    for key, value in generation_overrides(config).items():
+        flags += [f"--{key.replace('_', '-')}", str(value)]
+    return flags
+
+
 def prepare_data(config: dict) -> list[dict]:
-    """Make sure the cache file exists and is labelled, then return its rows."""
+    """Make sure the cache file exists and is labelled, then return its rows.
+
+    A config with non-default generation settings uses its own cache file
+    (``<dataset>_<n>_gen-<tag>.jsonl``), so it never reuses the default answers.
+    """
     model, dataset, n = config["model"], config["dataset"], config["n"]
-    path = cache_path(model, n, dataset)
+    tag = gen_tag(config)
+    path = cache_path(model, n, dataset, gen_tag=tag)
 
     if path.exists():
         print(f"1. generate: skip, {shown(path)} exists")
@@ -126,6 +146,7 @@ def prepare_data(config: dict) -> list[dict]:
             "scripts.generate",
             *("--model", model, "--dataset", dataset, "--n", str(n)),
             *("--precision", config["precision"], "--device", config["device"]),
+            *generation_flags(config),
         )
 
     rows = load_jsonl(path)
@@ -133,9 +154,43 @@ def prepare_data(config: dict) -> list[dict]:
         print("2. label:    skip, already labelled")
     else:
         print("2. label")
-        run_script("scripts.label", "--model", model, "--dataset", dataset, "--n", str(n))
+        tag_flags = ("--gen-tag", tag) if tag else ()
+        run_script(
+            "scripts.label",
+            "--model",
+            model,
+            "--dataset",
+            dataset,
+            "--n",
+            str(n),
+            "--seed",
+            str(config.get("seed", DEFAULT_SEED)),
+            *tag_flags,
+        )
         rows = load_jsonl(path)
     return rows
+
+
+def check_cache_generation(config: dict, meta_settings: dict, name: str) -> None:
+    """Stop if the cache was generated with other generation settings than the config resolves to.
+
+    Caches older than v3 do not record their generation settings; they are not checked here
+    (``cli support`` marks them for rescoring).
+
+    Raises:
+        ValueError: If the recorded settings differ.
+    """
+    recorded = meta_settings.get("generation_params")
+    if recorded is None:
+        return
+    wanted = generation_settings(config)[0].as_dict()
+    changed = {key: (recorded.get(key), value) for key, value in wanted.items() if recorded.get(key) != value}
+    if changed:
+        msg = (
+            f"{name} was generated with other settings (cache, config): {changed}. "
+            "Delete the cache or change the config."
+        )
+        raise ValueError(msg)
 
 
 def cache_precision(config: dict) -> str:
@@ -145,11 +200,15 @@ def cache_precision(config: dict) -> str:
     9 of 50 answers on 0.5B), so a cache made with another precision than the
     config asks for must not be used silently.
     """
-    meta_path = cache_path(config["model"], config["n"], config["dataset"], suffix=".meta.json")
+    meta_path = cache_path(
+        config["model"], config["n"], config["dataset"], suffix=".meta.json", gen_tag=gen_tag(config)
+    )
     if not meta_path.exists():
         print(f"   note: no {meta_path.name} (cache made before cache v2), precision unknown")
         return "unknown"
-    used = json.loads(meta_path.read_text())["settings"]["precision"]
+    meta_settings = json.loads(meta_path.read_text())["settings"]
+    check_cache_generation(config, meta_settings, meta_path.name)
+    used = meta_settings["precision"]
     if used != config["precision"]:
         msg = (
             f"{meta_path.name} says the cache was made with {used}, but the config asks for "
@@ -321,8 +380,9 @@ def run_one(config: dict, methods: dict[str, MethodSpec], args: argparse.Namespa
         use_question=config["nli_use_question"],
         backend=config["semantic_backend"],
         threshold=config["embedding_threshold"],
+        embedding_model=config["embedding_model"],
     )
-    nli_file = nli_cache_path(cache_path(config["model"], config["n"], config["dataset"]), nli)
+    nli_file = nli_cache_path(cache_path(config["model"], config["n"], config["dataset"], gen_tag=gen_tag(config)), nli)
     cached = count_cached_questions(nli_file, nli, rows)
     print(f"NLI for the semantic methods: {nli.tag}, cache {shown(nli_file)} ({cached}/{len(rows)} questions cached)")
     set_nli_cache_file(nli_file)

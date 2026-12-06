@@ -37,7 +37,7 @@ from typing import Any, Literal
 
 from common import io
 from common.capabilities import Signal
-from common.data import cache_path, load_jsonl
+from common.data import cache_path, folder_gen_tag, load_jsonl
 from common.registry import REGISTRY
 from common.summary import model_key
 
@@ -361,7 +361,7 @@ def pair_support(model: str, run: str, method: str) -> PairSupport:
     if not path.exists():
         return support
     dataset, n, _ = parse_folder(run)
-    cache = cache_path(model, n, dataset)
+    cache = cache_path(model, n, dataset, gen_tag=folder_gen_tag(run))
     ids = [row["id"] for row in load_jsonl(cache)] if cache.exists() else None
     try:
         record = io.load_scores(path, expected_ids=ids)

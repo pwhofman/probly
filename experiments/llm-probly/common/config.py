@@ -12,9 +12,11 @@ product), for example::
     semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 
 ``methods`` keeps its meaning: a list there selects methods for every run and
-is never expanded. A sweep whose runs would share a results folder (for example
-two ``nli_model`` values, until results are keyed by the semantic setup) is
-rejected. ``python -m cli plan --config <yaml>`` prints the runs a config
+is never expanded. Results folders are keyed by the semantic setup
+(``results_run_name``), so a sweep over ``nli_model`` or ``embedding_model``
+works; a sweep whose runs would still share a folder (for example two
+``embedding_threshold`` values with the NLI backend, which ignores the
+threshold) is rejected. ``python -m cli plan --config <yaml>`` prints the runs a config
 describes without running anything.
 """
 
@@ -26,12 +28,15 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from common.data import DATASETS
-from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL
+from common.backends.base import GenerationParams, generation_params
+from common.data import DATASETS, DEFAULT_SEED, generation_tag
+from common.models import get_model
+from common.nli_matrix import BACKENDS, DEFAULT_NLI_MODEL, NliSettings, results_run_name
+from probly.representer.embedder.huggingface import DEFAULT_EMBEDDING_MODEL
 from probly.representer.semantic_clustering.huggingface import DEFAULT_EMBEDDING_THRESHOLD
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 PRECISIONS = ("float32", "float16", "bfloat16")
 DEVICES = ("cpu", "mps", "cuda")
@@ -44,7 +49,15 @@ DEFAULTS: dict[str, Any] = {
     "semantic_backend": "nli",
     "nli_model": DEFAULT_NLI_MODEL,
     "nli_use_question": False,
+    "embedding_model": DEFAULT_EMBEDDING_MODEL,
     "embedding_threshold": DEFAULT_EMBEDDING_THRESHOLD,
+    "temperature": None,
+    "top_p": None,
+    "top_k": None,
+    "repetition_penalty": None,
+    "max_new_tokens": None,
+    "num_samples": None,
+    "seed": DEFAULT_SEED,
     "max_hours": 2.0,
     "max_runs": 20,
 }
@@ -56,6 +69,9 @@ work when the estimated time or the number of runs is above them.
 
 NOT_EXPANDED = frozenset({"methods"})
 """Keys whose list value is one setting, not a sweep."""
+
+GENERATION_KEYS = ("temperature", "top_p", "top_k", "repetition_penalty", "max_new_tokens", "num_samples")
+"""Generation settings a config may set; ``None`` keeps the model's default (models.yaml, then the project's)."""
 
 SWEEP_LIMITS = frozenset({"max_hours", "max_runs"})
 """Keys that limit the whole sweep; they take a single value."""
@@ -157,6 +173,9 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
         if config[key] not in allowed:
             msg = f"{key} must be one of {allowed}, got {config[key]!r}"
             raise ValueError(msg)
+    if not isinstance(config["embedding_model"], str) or not config["embedding_model"]:
+        msg = f"embedding_model must be a model name, got {config['embedding_model']!r}"
+        raise TypeError(msg)
     if not isinstance(config["nli_use_question"], bool):
         msg = f"nli_use_question must be true or false, got {config['nli_use_question']!r}"
         raise TypeError(msg)
@@ -164,6 +183,7 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
     if methods != "all" and not (isinstance(methods, list) and all(isinstance(m, str) for m in methods)):
         msg = f'methods must be "all" or a list of method names, got {methods!r}'
         raise TypeError(msg)
+    _check_generation(config)
     for key in SWEEP_LIMITS:
         limit = config[key]
         if isinstance(limit, bool) or not isinstance(limit, int | float) or limit <= 0:
@@ -176,11 +196,84 @@ def check(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def run_name(config: Mapping[str, Any]) -> str:
-    """Results folder of a run below ``results/``, e.g. ``qwen0.5b/triviaqa_200``.
+def _check_generation(config: Mapping[str, Any]) -> None:
+    """Check the generation settings of one run's config (``None`` = the model's default)."""
+    rules: dict[str, tuple[type, Callable[[float], bool], str]] = {
+        "temperature": (float, lambda v: v > 0, "a number > 0"),
+        "top_p": (float, lambda v: 0 < v <= 1, "a number in (0, 1]"),
+        "top_k": (int, lambda v: v >= 0, "an integer >= 0 (0 = off)"),
+        "repetition_penalty": (float, lambda v: v > 0, "a number > 0"),
+        "max_new_tokens": (int, lambda v: v >= 1, "an integer >= 1"),
+        "num_samples": (int, lambda v: v >= 1, "an integer >= 1"),
+        "seed": (int, lambda v: v >= 0, "an integer >= 0"),
+    }
+    for key, (kind, valid, wanted) in rules.items():
+        value = config[key]
+        if value is None and key != "seed":
+            continue
+        is_number = isinstance(value, int | float) and not isinstance(value, bool)
+        if not is_number or (kind is int and not isinstance(value, int)) or not valid(value):
+            msg = f"{key} must be {wanted} (or left out), got {value!r}"
+            raise ValueError(msg)
 
-    The embedding backend gets its own folder (``..._embedding``), so it never
-    overwrites the NLI results.
+
+def generation_overrides(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The generation settings the config sets itself (the others keep the model's defaults)."""
+    return {key: config[key] for key in GENERATION_KEYS if config.get(key) is not None}
+
+
+def generation_settings(config: Mapping[str, Any]) -> tuple[GenerationParams, GenerationParams]:
+    """The run's generation settings and the model's defaults (models.yaml, then the project defaults).
+
+    Args:
+        config: One run's config.
+
+    Returns:
+        ``(settings of the run, defaults of the model)``; a model missing from the registry
+        uses the project defaults.
+    """
+    try:
+        defaults = generation_params(get_model(config["model"]))
+    except KeyError:
+        defaults = GenerationParams()
+    return defaults.with_overrides(**generation_overrides(config)), defaults
+
+
+def gen_tag(config: Mapping[str, Any]) -> str:
+    """Tag of the generation settings that differ from the model's defaults, ``""`` if none (``generation_tag``)."""
+    seed = config.get("seed", DEFAULT_SEED)
+    if not generation_overrides(config) and seed == DEFAULT_SEED:
+        return ""
+    params, defaults = generation_settings(config)
+    return generation_tag(params.as_dict(), defaults.as_dict(), seed)
+
+
+def nli_settings(config: Mapping[str, Any]) -> NliSettings:
+    """The semantic setup a run's config asks for.
+
+    Args:
+        config: One run's config.
+
+    Returns:
+        The settings the runner uses for this config.
+    """
+    return NliSettings(
+        model=config["nli_model"],
+        use_question=config["nli_use_question"],
+        backend=config["semantic_backend"],
+        embedding_model=config["embedding_model"],
+        threshold=config["embedding_threshold"],
+    )
+
+
+def run_name(config: Mapping[str, Any]) -> str:
+    """Results folder of a run below ``results/``, keyed by the semantic setup.
+
+    The default NLI setup keeps ``<model>/<dataset>_<n>`` and the default embedding
+    setup ``..._embedding``; any other setup gets its own suffix, e.g.
+    ``qwen0.5b/triviaqa_200_deberta-base`` (``common.nli_matrix.results_run_name``).
+    Non-default generation settings add the generation tag last, e.g.
+    ``qwen0.5b/triviaqa_200_gen-t0.5`` (the cache file gets the same tag).
 
     Args:
         config: One run's config.
@@ -188,10 +281,9 @@ def run_name(config: Mapping[str, Any]) -> str:
     Returns:
         The run name.
     """
-    name = f"{config['model']}/{config['dataset']}_{config['n']}"
-    if config["semantic_backend"] != "nli":
-        name += f"_{config['semantic_backend']}"
-    return name
+    name = results_run_name(f"{config['model']}/{config['dataset']}_{config['n']}", nli_settings(config))
+    tag = gen_tag(config)
+    return f"{name}_gen-{tag}" if tag else name
 
 
 def swept_keys(raw: dict[str, Any]) -> list[str]:

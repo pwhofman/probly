@@ -54,7 +54,12 @@ methods: all               # "all" or a list of method names (default all)
 semantic_backend: nli      # nli | embedding: how the semantic methods compare answers (default nli)
 nli_model: deberta-large   # NLI model of the semantic methods (deberta-base, deberta-large or a HF name)
 nli_use_question: false    # put the question in front of each answer before NLI (default false)
+embedding_model: sentence-transformers/all-mpnet-base-v2  # model of the embedding backend (default)
 embedding_threshold: 0.9   # cosine threshold of the embedding backend (default 0.9)
+temperature: 0.5           # generation settings: temperature, top_p, top_k, repetition_penalty,
+top_k: 20                  #   max_new_tokens, num_samples; left out = the model's default (models.yaml,
+                           #   then the project defaults in common/backends/base.py)
+seed: 42                   # question sample and sampling seed (default 42)
 max_hours: 2               # stop before starting if the estimated time of all runs is longer (default 2)
 max_runs: 20               # stop before starting if the config describes more runs (default 20)
 ```
@@ -77,8 +82,24 @@ semantic_backend: [nli, embedding]   # 2 x 2 = 4 runs
 cache or NLI cache share it, so a sweep over `semantic_backend` on an existing cache makes no generation call.
 `uv run python -m cli plan --config <yaml>` prints the same runs without running anything: their results
 folders, the swept values, whether the generation cache exists (and whether its precision matches), and the
-time estimate below. Results folders are named `<model>/<dataset>_<n>[_embedding]`, so a sweep whose runs would
-share a folder (for example two `nli_model` values) is rejected until results are keyed by the semantic setup.
+time estimate below. Results folders are keyed by the semantic setup (`results_run_name` in
+`common/nli_matrix.py`): the default NLI setup keeps `<model>/<dataset>_<n>`, the default embedding setup
+`..._embedding`, and every other setup gets its own suffix (`..._deberta-base`, `..._deberta-large+question`,
+`..._embedding-<model>@<threshold>`), so sweeps over `nli_model`, `nli_use_question`, `embedding_model` or
+`embedding_threshold` work. A sweep whose runs would still share a folder is rejected, for example two
+`embedding_threshold` values with the NLI backend, which ignores the threshold.
+
+**Generation settings.** A generation setting the config leaves out keeps the model's default
+(models.yaml, then the project defaults). A run whose settings or seed differ from those defaults gets
+a generation tag, both in its cache file and its results folder: `temperature: 0.5, top_k: 20` writes
+`data/<model>/triviaqa_200_gen-t0.5-k20.jsonl` and `results/<model>/triviaqa_200_gen-t0.5-k20/`, so it
+never reuses or overwrites the default answers. Values equal to the default add no tag. The runner passes
+the settings to `scripts.generate` and stops if a v3 cache records other settings than the config
+resolves to. Caches older than v3 do not record their generation settings (the Qwen caches were made
+with the model's own generation config, top_p 0.8, top_k 20, repetition penalty 1.1), so they cannot be
+checked here; `cli support` marks them until they are rescored. `scripts.generate` refuses to replace a
+finished cache whose recorded settings differ or are not recorded (`--overwrite` forces it). `cli plan` prints
+the resolved settings.
 
 **Time estimate and limits.** Before any work, `cli run` (and `cli plan`) estimates the time of all runs from
 timings that earlier runs stored (`common/estimate.py`):
