@@ -1,0 +1,10 @@
+# Qwen2.5-1.5B, project v3 generation defaults (cross-family comparability)
+model: qwen1.5b
+dataset: triviaqa
+n: 200
+precision: float32
+device: cpu
+methods: all
+top_p: 1.0
+top_k: 0
+repetition_penalty: 1.0

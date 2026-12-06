@@ -1,0 +1,7 @@
+# gemma3-1b on 200 TriviaQA questions (cross-family run, cache v3).
+model: gemma3-1b
+dataset: triviaqa
+n: 200
+precision: float32  # must match data/gemma3-1b/triviaqa_200.meta.json
+device: cpu         # only used by the 5 methods that load the model
+methods: all        # the 19 non-opt-in methods

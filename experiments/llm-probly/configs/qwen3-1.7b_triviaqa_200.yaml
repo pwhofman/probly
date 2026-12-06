@@ -1,0 +1,6 @@
+model: qwen3-1.7b
+dataset: triviaqa
+n: 200
+precision: float32
+device: cpu
+methods: all
