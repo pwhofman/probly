@@ -1,0 +1,5 @@
+# qwen2.5:0.5b served by Ollama (text-only backend, openai_compat), 200 TriviaQA questions, cache v3 with null log-probs.
+model: ollama-qwen0.5b
+dataset: triviaqa
+n: 200
+methods: [lexical_similarity, discrete_semantic_entropy, num_semantic_sets, eig_val_laplacian, deg_mat, eccentricity, largest_cluster_share, greedy_cluster_share]   # the 8 cache-based text-only methods
