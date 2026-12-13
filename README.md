@@ -372,6 +372,21 @@ The band is tight where the model has seen data and wide in the gap and past the
 
 New to `probly`? Start with the [user guide](https://pwhofman.github.io/probly/latest/user_guide.html) and the [examples gallery](https://pwhofman.github.io/probly/latest/examples.html). The full [documentation](https://pwhofman.github.io/probly) covers the entire workflow, including the [API reference](https://pwhofman.github.io/probly/latest/api.html).
 
+## 📝 Citation
+
+If you use `probly` in your research, please cite our [NeurIPS 2026 paper](https://openreview.net/forum?id=5tpJaR5P0v):
+
+```bibtex
+@inproceedings{
+hofman2026probly,
+title={probly: Uncertainty-Aware Machine Learning},
+author={Paul Hofman and Clemens Damke and Timo L{\"o}hr and Santo M. A. R. Thies and Alireza Javanmardi and Valentin Margraf and Jakub Paplh{\'a}m and Yusuf Sale and Eyke H{\"u}llermeier and Maximilian Muschalik},
+booktitle={The Fortieth Annual Conference on Neural Information Processing Systems Evaluations and Datasets Track},
+year={2026},
+url={https://openreview.net/forum?id=5tpJaR5P0v}
+}
+```
+
 ## 🤝 Contributing
 Contributions are welcome - see [CONTRIBUTING.md](https://github.com/pwhofman/probly/blob/main/.github/CONTRIBUTING.md) for guidelines on adding methods, representations, or evaluation protocols.
 
