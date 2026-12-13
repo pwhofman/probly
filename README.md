@@ -387,6 +387,8 @@ url={https://openreview.net/forum?id=5tpJaR5P0v}
 }
 ```
 
+The [poster](https://pwhofman.github.io/probly/latest/_static/poster.pdf) and the [slides](https://pwhofman.github.io/probly/latest/_static/oral.pdf) of the NeurIPS 2026 oral are available as well.
+
 ## 🤝 Contributing
 Contributions are welcome - see [CONTRIBUTING.md](https://github.com/pwhofman/probly/blob/main/.github/CONTRIBUTING.md) for guidelines on adding methods, representations, or evaluation protocols.
 
