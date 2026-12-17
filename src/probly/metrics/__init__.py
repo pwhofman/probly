@@ -36,6 +36,7 @@ from ._common import (
     roc_curve,
     spherical_loss,
     spherical_loss_per_instance,
+    squared_error_per_instance,
     zero_one_loss,
     zero_one_loss_per_instance,
 )
@@ -97,6 +98,7 @@ __all__ = [
     "roc_curve",
     "spherical_loss",
     "spherical_loss_per_instance",
+    "squared_error_per_instance",
     "zero_one_loss",
     "zero_one_loss_per_instance",
 ]

@@ -826,3 +826,23 @@ def spherical_loss(y_prob: object, y_true: object) -> object:
         TypeError: If ``y_prob`` is a sample of predictions.
     """
     return cast("Any", spherical_loss_per_instance(y_prob, y_true)).mean()
+
+
+def squared_error_per_instance(y_pred: object, y_true: object) -> object:
+    """Compute the squared error ``(y_pred - y)^2`` of each point prediction.
+
+    Args:
+        y_pred: Point predictions of shape ``(n, ...)``, or a Gaussian distribution, whose mean is used.
+        y_true: Targets with as many entries as ``y_pred``.
+
+    Returns:
+        The squared error of each prediction, of shape ``(n,)``. Errors of multi-output predictions are summed
+        over the outputs.
+    """
+    from probly.representation.distribution import GaussianDistribution  # noqa: PLC0415
+
+    predicted = cast("Any", y_pred.mean if isinstance(y_pred, GaussianDistribution) else y_pred)
+    errors = (predicted - cast("Any", y_true).reshape(predicted.shape)) ** 2
+    if errors.ndim > 1:
+        errors = errors.reshape(errors.shape[0], -1).sum(-1)
+    return errors
