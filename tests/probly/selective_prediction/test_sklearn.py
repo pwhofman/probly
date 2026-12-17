@@ -1,0 +1,222 @@
+"""Tests for the scikit-learn flavor of the selective predictor."""
+
+from __future__ import annotations
+
+import pickle
+
+import numpy as np
+import pytest
+
+pytest.importorskip("sklearn")
+
+from sklearn.base import clone
+from sklearn.datasets import make_moons, make_regression
+from sklearn.ensemble import (
+    BaggingClassifier,
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
+from sklearn.exceptions import NotFittedError
+from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.utils.validation import check_is_fitted
+
+from probly.quantification import mutual_information
+from probly.representation.distribution import CategoricalDistributionSample, GaussianDistribution
+from probly.representer import representer
+from probly.representer.sampler.sklearn import SklearnEnsembleSampler
+from probly.selective_prediction import SelectivePredictor, selective_predictor
+from probly.selective_prediction.sklearn import SklearnSelectivePredictor
+
+X, Y = make_moons(600, noise=0.3, random_state=0)
+TRAIN, CALIB, TEST = slice(0, 300), slice(300, 450), slice(450, 600)
+XR, YR = make_regression(400, 3, noise=20.0, random_state=0)
+RTRAIN, RCALIB, RTEST = slice(0, 200), slice(200, 300), slice(300, 400)
+
+
+@pytest.fixture(scope="module")
+def forest() -> RandomForestClassifier:
+    return RandomForestClassifier(30, min_samples_leaf=5, random_state=0).fit(X[TRAIN], Y[TRAIN])
+
+
+@pytest.fixture(scope="module")
+def forest_regressor() -> RandomForestRegressor:
+    return RandomForestRegressor(30, random_state=0).fit(XR[RTRAIN], YR[RTRAIN])
+
+
+def test_estimator_gives_the_sklearn_flavor(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.8)
+    assert isinstance(sp, SklearnSelectivePredictor)
+    assert isinstance(sp, SelectivePredictor)
+    assert isinstance(sp.representer_, SklearnEnsembleSampler)
+
+
+def test_list_of_estimators_gives_the_generic_class(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(list(forest.estimators_), criterion="epistemic", coverage=0.8)
+    assert type(sp) is SelectivePredictor
+    assert 0.6 <= sp.calibrate(None, X[CALIB]).predict(X[TEST]).coverage <= 1.0
+
+
+@pytest.mark.parametrize("model", [RandomForestClassifier, ExtraTreesClassifier, BaggingClassifier])
+@pytest.mark.parametrize("criterion", ["total", "aleatoric", "epistemic", mutual_information])
+def test_member_ensembles_have_all_notions(model: type, criterion: object) -> None:
+    options = {} if model is BaggingClassifier else {"min_samples_leaf": 5}
+    estimator = model(n_estimators=20, random_state=0, **options).fit(X[TRAIN], Y[TRAIN])
+    sp = selective_predictor(estimator, criterion=criterion, coverage=0.8).fit(X[CALIB])
+    out = sp.predict(X[TEST])
+    assert isinstance(out.representation, CategoricalDistributionSample)
+    assert out.uncertainty.shape == (150,)
+    assert out.accepted.dtype == bool
+    assert out.coverage >= 0.6
+
+
+def test_forest_total_matches_predict_proba(forest: RandomForestClassifier) -> None:
+    out = selective_predictor(forest, criterion="total", threshold=0.2).predict(X[TEST])
+    probabilities = forest.predict_proba(X[TEST])
+    np.testing.assert_allclose(out.decision.probabilities, probabilities, atol=1e-12)
+    np.testing.assert_allclose(out.uncertainty, 1.0 - probabilities.max(-1), atol=1e-12)
+
+
+def test_representer_of_a_forest_is_unchanged(forest: RandomForestClassifier) -> None:
+    assert not isinstance(representer(forest), SklearnEnsembleSampler)
+
+
+def test_abstaining_lowers_the_error(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.7).fit(X[CALIB])
+    result = sp.evaluate(Y[TEST], X[TEST])
+    assert 0.55 <= result["selected:coverage"] <= 0.85
+    assert result["selected:risk"] < result["risk@1"]
+
+
+def test_risk_rule_on_a_forest(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", risk=0.1, delta=0.1).fit(X[CALIB], Y[CALIB])
+    result = sp.evaluate(Y[TEST], X[TEST])
+    assert result["selected:coverage"] > 0.0
+    assert result["selected:risk"] <= 0.15
+
+
+def test_original_labels_are_mapped_through_classes() -> None:
+    names = np.array(["cat", "dog"])
+    estimator = RandomForestClassifier(20, min_samples_leaf=5, random_state=0).fit(X[TRAIN], names[Y[TRAIN]])
+    sp = selective_predictor(estimator, criterion="total", risk=0.1, delta=0.1).fit(X[CALIB], names[Y[CALIB]])
+    result = sp.evaluate(names[Y[TEST]], X[TEST])
+    assert result["risk@1"] == pytest.approx(1.0 - estimator.score(X[TEST], names[Y[TEST]]))
+    with pytest.raises(ValueError, match="not trained on"):
+        sp.evaluate(np.array(["bird"] * 150), X[TEST])
+
+
+def test_plain_classifier_has_total_only() -> None:
+    estimator = LogisticRegression().fit(X[TRAIN], Y[TRAIN])
+    sp = selective_predictor(estimator, criterion="total", coverage=0.8).fit(X[CALIB])
+    assert 0.65 <= sp.predict(X[TEST]).coverage <= 0.95
+    with pytest.raises(KeyError, match="only 'total'"):
+        selective_predictor(estimator, criterion="epistemic", coverage=0.8).fit(X[CALIB])
+
+
+def test_gaussian_process_classifier() -> None:
+    estimator = GaussianProcessClassifier().fit(X[:100], Y[:100])
+    sp = selective_predictor(estimator, criterion="total", coverage=0.8).fit(X[CALIB])
+    assert sp.evaluate(Y[TEST], X[TEST])["selected:risk"] <= 0.2
+
+
+def test_boosting_is_not_treated_as_a_member_ensemble() -> None:
+    estimator = GradientBoostingClassifier(n_estimators=10, random_state=0).fit(X[TRAIN], Y[TRAIN])
+    sp = selective_predictor(estimator, criterion="total", coverage=0.8)
+    assert not isinstance(sp.representer_, SklearnEnsembleSampler)
+    assert sp.fit(X[CALIB]).predict(X[TEST]).coverage > 0.6
+
+
+def test_gaussian_process_regressor_uses_the_predictive_variance() -> None:
+    estimator = GaussianProcessRegressor(alpha=1.0).fit(XR[RTRAIN], YR[RTRAIN])
+    sp = selective_predictor(estimator, criterion="total", coverage=0.8).fit(XR[RCALIB])
+    out = sp.predict(XR[RTEST])
+    mean, std = estimator.predict(XR[RTEST], return_std=True)
+    assert isinstance(out.representation, GaussianDistribution)
+    np.testing.assert_allclose(out.decision, mean)
+    np.testing.assert_allclose(out.uncertainty, std**2)
+    result = sp.evaluate(YR[RTEST], XR[RTEST])
+    assert result["risk@1"] == pytest.approx(np.mean((mean - YR[RTEST]) ** 2))
+
+
+def test_regression_rejects_the_risk_rule() -> None:
+    estimator = GaussianProcessRegressor(alpha=1.0).fit(XR[RTRAIN], YR[RTRAIN])
+    sp = selective_predictor(estimator, criterion="total", risk=0.1, delta=0.1)
+    with pytest.raises(ValueError, match="0 or 1"):
+        sp.fit(XR[RCALIB], YR[RCALIB])
+
+
+def test_forest_regressor_epistemic_is_the_variance_over_trees(forest_regressor: RandomForestRegressor) -> None:
+    sp = selective_predictor(forest_regressor, criterion="epistemic", coverage=0.8).fit(XR[RCALIB])
+    out = sp.predict(XR[RTEST])
+    trees = np.stack([tree.predict(XR[RTEST]) for tree in forest_regressor.estimators_])
+    np.testing.assert_allclose(out.decision, forest_regressor.predict(XR[RTEST]))
+    assert np.corrcoef(out.uncertainty, trees.var(0))[0, 1] > 0.999
+
+
+def test_list_of_regressors_is_an_ensemble() -> None:
+    rng = np.random.default_rng(0)
+    members = []
+    for _ in range(5):
+        index = rng.integers(0, 200, 200)
+        members.append(Ridge().fit(XR[index], YR[index]))
+    sp = selective_predictor(members, criterion="epistemic", coverage=0.8).calibrate(None, XR[RCALIB])
+    assert 0.6 <= sp.predict(XR[RTEST]).coverage <= 1.0
+
+
+def test_fit_requires_a_fitted_estimator() -> None:
+    sp = selective_predictor(RandomForestClassifier(5), criterion="total", coverage=0.8)
+    with pytest.raises(NotFittedError):
+        sp.fit(X[CALIB])
+
+
+def test_sklearn_fitted_state_follows_calibration(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.8)
+    with pytest.raises(NotFittedError):
+        check_is_fitted(sp)
+    check_is_fitted(sp.fit(X[CALIB]))
+    check_is_fitted(selective_predictor(forest, criterion="total", threshold=0.2))
+
+
+def test_get_params_set_params_and_clone(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.8).fit(X[CALIB])
+    params = sp.get_params(deep=False)
+    assert params["criterion"] == "total"
+    assert params["coverage"] == 0.8
+    assert params["base"] is forest
+    assert "base__n_estimators" in sp.get_params()
+    copy = clone(sp)
+    assert isinstance(copy, SklearnSelectivePredictor)
+    assert not copy.is_calibrated
+    sp.set_params(coverage=0.5)
+    assert not sp.is_calibrated
+    assert sp.fit(X[CALIB]).predict(X[TEST]).coverage < 0.7
+    with pytest.raises(TypeError):
+        sp.set_params(coverage=None)
+    assert "coverage" in repr(copy)
+
+
+def test_representer_options_are_one_dictionary(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.8, sample_axis=0)
+    assert sp.get_params(deep=False)["representer_kwargs"] == {"sample_axis": 0}
+    assert sp.representer_.sample_axis == 0
+    with pytest.raises(TypeError):
+        selective_predictor(LogisticRegression(), criterion="total", coverage=0.8, num_samples=3)
+
+
+def test_pickle_round_trip(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", coverage=0.8).fit(X[CALIB])
+    restored = pickle.loads(pickle.dumps(sp))  # noqa: S301
+    assert restored.threshold_ == sp.threshold_
+    np.testing.assert_array_equal(restored.predict(X[TEST]).accepted, sp.predict(X[TEST]).accepted)
+
+
+def test_ensemble_sampler_rejects_other_estimators() -> None:
+    with pytest.raises(TypeError, match="ensemble"):
+        SklearnEnsembleSampler(LogisticRegression())
+    with pytest.raises(NotFittedError):
+        SklearnEnsembleSampler(RandomForestClassifier(5)).represent(X[TEST])
+    subsampled = BaggingClassifier(n_estimators=5, max_features=0.5, random_state=0).fit(X[TRAIN], Y[TRAIN])
+    with pytest.raises(NotImplementedError, match="subsample features"):
+        SklearnEnsembleSampler(subsampled).represent(X[TEST])
