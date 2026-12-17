@@ -181,12 +181,15 @@ class RiskSelector(Selector):
     the draw of the calibration data, the error rate among accepted predictions is at most ``risk``. This holds
     for independent and identically distributed data and a zero-one loss. The coverage is not controlled.
 
-    The fit is Learn then Test with fixed-sequence testing (Angelopoulos et al., 2021). The candidate thresholds
-    are the distinct calibration uncertainties, tested from the most certain one upward. A candidate passes if
-    the exact binomial tail probability of its error count, conditional on its number of accepted instances, is
-    at most ``delta`` under a true risk of ``risk``. Testing stops at the first candidate that fails, and the
-    last one that passed is the threshold. Testing starts at the smallest candidate that accepts at least
-    ``ceil(log(delta) / log(1 - risk))`` instances, since no smaller set can pass even without an error.
+    The fit is Learn then Test with fixed-sequence testing from several starting points (Angelopoulos et al.,
+    2021). The candidate thresholds are the distinct calibration uncertainties. A candidate passes if the exact
+    binomial tail probability of its error count, conditional on its number of accepted instances, is small
+    enough under a true risk of ``risk``. A test sequence walks the candidates upward from its starting point
+    and stops at the first one that fails. A single sequence that starts at the most certain predictions is
+    fragile: one early error there, for example a mislabeled instance, ends it and every prediction is
+    rejected. Therefore one sequence starts at each of the accepted counts ``n0, 2 n0, 4 n0, ...``, where ``n0``
+    is the smallest count that can pass without an error. ``delta`` is split evenly over the sequences, and the
+    threshold is the largest candidate that passed in any of them.
 
     The proof of Learn then Test assumes candidate thresholds fixed before the data is seen. Taking them from
     the calibration uncertainties gives the tightest threshold; that the guarantee still holds for this choice
@@ -199,7 +202,8 @@ class RiskSelector(Selector):
         delta: Probability with which the guarantee may fail, in ``(0, 1)``.
 
     Attributes:
-        min_accepted: The smallest number of accepted calibration instances that can certify the target.
+        min_accepted: A lower bound on the number of accepted calibration instances needed to certify the
+            target: no smaller set can pass, even without an error.
     """
 
     takes_losses: ClassVar[bool] = True
@@ -226,8 +230,12 @@ class RiskSelector(Selector):
 
     @property
     def min_accepted(self) -> int:
-        """The smallest number of accepted calibration instances that can certify the target risk."""
-        return math.ceil(math.log(self.delta) / math.log1p(-self.risk) - 1e-9)
+        """Lower bound on the number of accepted calibration instances that can certify the target risk."""
+        return self._min_accepted(self.delta)
+
+    def _min_accepted(self, level: float) -> int:
+        """The smallest number of error-free instances whose binomial test passes at this level."""
+        return math.ceil(math.log(level) / math.log1p(-self.risk) - 1e-9)
 
     @override
     def calibrate(self, uncertainty: object, losses: object = None) -> Self:
@@ -257,11 +265,22 @@ class RiskSelector(Selector):
         # Number of calibration instances at or below each candidate, and the errors among them.
         accepted = scores.shape[0] - last_index
         error_counts = np.cumsum(errors[order])[accepted - 1]
-        passes = binom.cdf(error_counts, accepted, self.risk) <= self.delta
-        testable = accepted >= self.min_accepted
-        # Fixed-sequence testing: walk the testable candidates upward and stop at the first one that fails.
-        sequence = passes[testable]
-        num_passed = int(sequence.argmin()) if not sequence.all() else len(sequence)
+        # One test sequence starts at each accepted count n0, 2 n0, 4 n0, ...; delta is split over them.
+        num_instances = scores.shape[0]
+        max_sequences = max(1, int(math.log2(max(num_instances / self.min_accepted, 1.0))) + 1)
+        level = self.delta / max_sequences
+        passes = binom.cdf(error_counts, accepted, self.risk) <= level
+        start_count = self._min_accepted(level)
+        num_passed = 0
+        for _ in range(max_sequences):
+            if start_count > num_instances:
+                break
+            # Fixed-sequence testing: walk the candidates upward and stop at the first one that fails.
+            position = int(np.searchsorted(accepted, start_count, side="left"))
+            while position < len(passes) and passes[position]:
+                position += 1
+                num_passed = max(num_passed, position)
+            start_count *= 2
         if num_passed == 0:
             warnings.warn(
                 f"No threshold could be certified for risk={self.risk} and delta={self.delta} with "
@@ -272,7 +291,7 @@ class RiskSelector(Selector):
             )
             self.threshold = -math.inf
         else:
-            self.threshold = float(candidates[testable][num_passed - 1])
+            self.threshold = float(candidates[num_passed - 1])
         return self
 
 

@@ -147,6 +147,24 @@ def test_risk_selector_rejects_everything_when_nothing_passes() -> None:
         selector(risk=0.05, delta=0.1).calibrate(np.linspace(0, 1, 40), np.zeros(40))
 
 
+def test_risk_selector_survives_an_error_among_the_most_certain() -> None:
+    """One mislabeled instance at the very top must not make the rule reject everything."""
+    scores = np.arange(1000.0)
+    losses = np.zeros(1000)
+    losses[3] = 1.0
+    rule = selector(risk=0.05, delta=0.1).calibrate(scores, losses)
+    assert rule.threshold == 999.0
+
+
+def test_risk_selector_splits_delta_over_its_sequences() -> None:
+    """With 100 instances and 45 needed, there are two sequences at level delta / 2, which need 59 instances."""
+    scores = np.arange(100.0)
+    assert 0.95**58 > 0.05 >= 0.95**59
+    with pytest.warns(UserWarning, match="No threshold could be certified"):
+        selector(risk=0.05, delta=0.1).calibrate(scores, (scores >= 58).astype(float))
+    assert selector(risk=0.05, delta=0.1).calibrate(scores, (scores >= 59).astype(float)).threshold == 58.0
+
+
 def test_risk_selector_treats_ties_as_one_candidate() -> None:
     scores = np.repeat([0.1, 0.2, 0.3], 60)
     losses = np.concatenate([np.zeros(60), np.zeros(60), np.ones(60)])

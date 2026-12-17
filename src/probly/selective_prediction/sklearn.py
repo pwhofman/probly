@@ -10,6 +10,8 @@ from sklearn.ensemble import BaggingClassifier, BaggingRegressor
 from sklearn.ensemble._forest import BaseForest
 from sklearn.utils.validation import check_is_fitted
 
+# Importing the scikit-learn predictors registers what estimators such as Gaussian processes return.
+from probly.predictor import sklearn as _sklearn_predictors  # noqa: F401
 from probly.representation.distribution import CategoricalDistribution
 from probly.representer.sampler.sklearn import SklearnEnsembleSampler
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pickle
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -220,3 +222,17 @@ def test_ensemble_sampler_rejects_other_estimators() -> None:
     subsampled = BaggingClassifier(n_estimators=5, max_features=0.5, random_state=0).fit(X[TRAIN], Y[TRAIN])
     with pytest.raises(NotImplementedError, match="subsample features"):
         SklearnEnsembleSampler(subsampled).represent(X[TEST])
+
+
+def test_gaussian_process_works_in_a_fresh_interpreter() -> None:
+    code = (
+        "import numpy as np\n"
+        "from sklearn.gaussian_process import GaussianProcessRegressor\n"
+        "from probly.selective_prediction import selective_predictor\n"
+        "x = np.linspace(0, 1, 20)[:, None]\n"
+        "gp = GaussianProcessRegressor(alpha=0.1).fit(x, x[:, 0])\n"
+        "print(selective_predictor(gp, criterion='total', coverage=0.5).fit(x).predict(x).coverage)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+    assert result.returncode == 0, result.stderr
+    assert 0.4 <= float(result.stdout.strip().splitlines()[-1]) <= 0.7

@@ -170,6 +170,17 @@ by their uncertainty and checking whether the most uncertain ones are indeed the
     aurc, bin_losses = selective_prediction(uncertainty, losses)
     print(f"AURC: {aurc:.4f}")
 
+To turn this into a model that abstains by itself, wrap it in a selective predictor, which bundles the
+representation, the quantification and a rule for abstaining (see :ref:`selective_prediction_guide`):
+
+.. jupyter-execute::
+
+    from probly.selective_prediction import selective_predictor
+
+    sp = selective_predictor(dropout_model, criterion="total", coverage=0.8, num_samples=20)
+    sp.calibrate(y_tensor, X_tensor)
+    print(sp.evaluate(y_tensor, X_tensor, metrics=["aurc"]))
+
 Plotting allows easy understanding of uncertainty, a variation of the dropout example can be seen here:
 
 .. raw:: html

@@ -51,7 +51,40 @@ uv add probly
 
 ## ⭐ Quickstart
 
-`probly` makes it very easy to make models uncertainty-aware and perform several downstream tasks:
+`probly` turns a model into one that answers where it is certain and abstains where it is not.
+You choose the ingredients: the uncertainty *method*, the *criterion* to select on, and the *rule* for abstaining.
+
+```python
+from probly.method import dropout
+from probly.selective_prediction import selective_predictor
+
+net = ...  # get neural network
+
+# method: keep dropout active at inference (MC dropout)
+model = dropout(net, p=0.25, predictor_type="logit_classifier")
+
+train(model)  # train model as usual
+
+# criterion: total uncertainty; rule: answer about 80% of inputs
+sp = selective_predictor(model, criterion="total", coverage=0.8, num_samples=50)
+sp.calibrate(y_calib, x_calib)  # fit the threshold on held-out data
+
+out = sp.predict(x_new)  # out.decision, out.uncertainty, out.accepted
+print(sp.evaluate(y_test, x_test))
+```
+
+Output:
+
+```text
+{'aurc': 0.02, ..., 'risk@1': 0.08, 'selected:coverage': 0.838, 'selected:risk': 0.041}
+```
+
+The model answers 84% of the test inputs and is wrong on 4.1% of those, instead of 8% on all of them.
+Ask for a guarantee instead with `risk=0.05, delta=0.1`, select on `"epistemic"` uncertainty,
+or pass a fitted scikit-learn random forest or Gaussian process instead of a network.
+
+The selective predictor is built from `probly`'s pipeline stages. Each stage can also be used on its own,
+for example to detect out-of-distribution inputs:
 
 ```python
 from probly.method import dropout

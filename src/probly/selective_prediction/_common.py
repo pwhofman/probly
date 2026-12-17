@@ -553,7 +553,8 @@ def selective_predictor[**In](
 
     Returns:
         The selective predictor, with ``predict``, ``calibrate`` and ``evaluate``. For a scikit-learn estimator
-        it is a :class:`~probly.selective_prediction.sklearn.SklearnSelectivePredictor`.
+        it is a :class:`~probly.selective_prediction.sklearn.SklearnSelectivePredictor`, which is an estimator
+        itself and represents forests and bagging ensembles by the sample of their members.
 
     Raises:
         TypeError: If not exactly one rule is given, or an argument has the wrong type.

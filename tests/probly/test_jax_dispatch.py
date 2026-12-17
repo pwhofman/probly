@@ -138,6 +138,12 @@ pytest.importorskip("jax")
             "probly.evaluation.selective_prediction.jax",
         ),
         (
+            "probly.metrics.selective_prediction",
+            "risk_coverage_statistics",
+            "risk_coverage_statistics(p[:, 0], p[:, 1]).rank",
+            "probly.metrics.selective_prediction.jax",
+        ),
+        (
             "probly.utils.quantile",
             "calculate_quantile",
             "calculate_quantile(p[:, 0], 0.5)",
