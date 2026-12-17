@@ -1,0 +1,328 @@
+"""Selectors: rules that accept or reject predictions based on their uncertainty criterion."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+import math
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+import warnings
+
+from flextype import flexdispatch
+import numpy as np
+from scipy.stats import binom
+
+if TYPE_CHECKING:
+    from probly.lazy_types import NativeArray
+
+
+@flexdispatch
+def to_numpy_scores(values: object) -> np.ndarray:
+    """Copy per-instance values of any backend into a float64 NumPy array."""
+    return np.asarray(values, dtype=np.float64)
+
+
+def _check_per_instance[A](values: A, name: str) -> A:
+    """Check that an array holds one value per instance."""
+    ndim = getattr(values, "ndim", None)
+    if ndim is None:
+        msg = f"{name} must be an array with one value per instance, got {type(values).__name__}."
+        raise TypeError(msg)
+    if ndim != 1:
+        msg = (
+            f"{name} must be one-dimensional with one value per instance, got shape {tuple(cast('Any', values).shape)}."
+        )
+        raise ValueError(msg)
+    return values
+
+
+def _calibration_scores(values: object, name: str) -> np.ndarray:
+    """Copy calibration values to float64 NumPy and check that they are usable."""
+    scores = to_numpy_scores(_check_per_instance(values, name))
+    if scores.shape[0] == 0:
+        msg = f"{name} must contain at least one calibration instance."
+        raise ValueError(msg)
+    if np.isnan(scores).any():
+        msg = f"{name} must not contain NaN."
+        raise ValueError(msg)
+    return scores
+
+
+class Selector(ABC):
+    """Base class for rules that accept or reject predictions based only on their uncertainty criterion.
+
+    A selector does not see the model. It maps one uncertainty value per instance to an accept mask, so it also
+    works on scores computed by hand. Higher values mean more uncertain. A prediction is accepted if its
+    uncertainty is at most :attr:`threshold`, so ties with the threshold are accepted and NaN is rejected.
+
+    Subclasses that are fitted on data override :meth:`calibrate` and set :attr:`takes_losses` if they need the
+    losses of the calibration predictions.
+
+    Attributes:
+        takes_losses: Whether :meth:`calibrate` needs the losses of the calibration predictions.
+        threshold: The fixed or fitted threshold on the uncertainty, or ``None`` before calibration.
+    """
+
+    takes_losses: ClassVar[bool] = False
+    threshold: float | None = None
+
+    @property
+    def is_calibrated(self) -> bool:
+        """Whether the selector has a threshold and can select."""
+        return self.threshold is not None
+
+    @abstractmethod
+    def calibrate(self, uncertainty: object, losses: object = None) -> Self:
+        """Fit the threshold on calibration data.
+
+        Args:
+            uncertainty: The uncertainty of each calibration instance, of shape ``(n,)``, without NaN.
+            losses: The loss of each calibration prediction, of shape ``(n,)``. Only used by selectors with
+                :attr:`takes_losses`.
+
+        Returns:
+            The selector itself.
+        """
+
+    def select[A: NativeArray](self, uncertainty: A) -> A:
+        """Decide which predictions are accepted.
+
+        Args:
+            uncertainty: The uncertainty of each instance, of shape ``(n,)``.
+
+        Returns:
+            A boolean mask of the type and shape of ``uncertainty``, ``True`` where the prediction is accepted.
+
+        Raises:
+            TypeError: If ``uncertainty`` is not an array.
+            ValueError: If ``uncertainty`` is not one-dimensional or the selector is not calibrated.
+        """
+        if self.threshold is None:
+            msg = f"{self!r} is not calibrated. Call calibrate() first."
+            raise ValueError(msg)
+        return cast("Any", _check_per_instance(uncertainty, "uncertainty")) <= self.threshold
+
+
+class ThresholdSelector(Selector):
+    """Selector with a fixed threshold on the uncertainty, built by ``selector(threshold=...)``.
+
+    The threshold is on the scale of the criterion and gives no statistical guarantee. On a classifier's own
+    error probability, the total uncertainty under the zero-one loss, it is the cost of abstaining relative to
+    an error (Chow, 1970).
+
+    Args:
+        threshold: The largest uncertainty at which a prediction is accepted.
+    """
+
+    def __init__(self, threshold: float) -> None:
+        """Initialize the selector with its fixed threshold."""
+        threshold = float(threshold)
+        if math.isnan(threshold):
+            msg = "threshold must not be NaN."
+            raise ValueError(msg)
+        self.threshold = threshold
+
+    @override
+    def __repr__(self) -> str:
+        return f"selector(threshold={self.threshold})"
+
+    @override
+    def calibrate(self, uncertainty: object, losses: object = None) -> Self:
+        """Do nothing: a fixed threshold is not fitted on data."""
+        return self
+
+
+class CoverageSelector(Selector):
+    """Selector that accepts a target fraction of predictions, built by ``selector(coverage=...)``.
+
+    The threshold is the split-conformal quantile of the calibration uncertainties: the
+    ``ceil((n + 1) * coverage)``-th smallest of ``n`` values, which need no labels. If calibration and test
+    instances are exchangeable, a new instance is accepted with probability at least ``coverage``, and at most
+    ``coverage + 1 / (n + 1)`` if the uncertainties have no ties. With many ties, for example on an
+    integer-valued criterion, the realized coverage can be well above the target. The risk is not controlled.
+
+    Args:
+        coverage: Target fraction of accepted predictions, in ``(0, 1]``.
+    """
+
+    coverage: float
+
+    def __init__(self, coverage: float) -> None:
+        """Initialize the selector with its target coverage."""
+        coverage = float(coverage)
+        if not 0.0 < coverage <= 1.0:
+            msg = f"coverage must be in (0, 1], got {coverage}."
+            raise ValueError(msg)
+        self.coverage = coverage
+        self.threshold = None
+
+    @override
+    def __repr__(self) -> str:
+        return f"selector(coverage={self.coverage})"
+
+    @override
+    def calibrate(self, uncertainty: object, losses: object = None) -> Self:
+        """Fit the threshold on the uncertainty of calibration instances; ``losses`` is ignored.
+
+        With too few calibration instances for the target, fewer than ``coverage / (1 - coverage)``, the
+        threshold is infinite and every prediction is accepted.
+        """
+        scores = _calibration_scores(uncertainty, "uncertainty")
+        n = scores.shape[0]
+        # The tolerance keeps float error in (n + 1) * coverage from raising the rank.
+        rank = math.ceil((n + 1) * self.coverage - 1e-9)
+        self.threshold = math.inf if rank > n else float(np.partition(scores, rank - 1)[rank - 1])
+        return self
+
+
+class RiskSelector(Selector):
+    """Selector with a guaranteed selective risk, built by ``selector(risk=..., delta=...)``.
+
+    The threshold is fitted on labeled calibration data so that, with probability at least ``1 - delta`` over
+    the draw of the calibration data, the error rate among accepted predictions is at most ``risk``. This holds
+    for independent and identically distributed data and a zero-one loss. The coverage is not controlled.
+
+    The fit is Learn then Test with fixed-sequence testing (Angelopoulos et al., 2021). The candidate thresholds
+    are the distinct calibration uncertainties, tested from the most certain one upward. A candidate passes if
+    the exact binomial tail probability of its error count, conditional on its number of accepted instances, is
+    at most ``delta`` under a true risk of ``risk``. Testing stops at the first candidate that fails, and the
+    last one that passed is the threshold. Testing starts at the smallest candidate that accepts at least
+    ``ceil(log(delta) / log(1 - risk))`` instances, since no smaller set can pass even without an error.
+
+    The proof of Learn then Test assumes candidate thresholds fixed before the data is seen. Taking them from
+    the calibration uncertainties gives the tightest threshold; that the guarantee still holds for this choice
+    is checked by simulation in the test suite, not by the published proof.
+
+    If no candidate passes, calibration warns, the threshold is ``-inf`` and every prediction is rejected.
+
+    Args:
+        risk: Target error rate among accepted predictions, in ``(0, 1)``.
+        delta: Probability with which the guarantee may fail, in ``(0, 1)``.
+
+    Attributes:
+        min_accepted: The smallest number of accepted calibration instances that can certify the target.
+    """
+
+    takes_losses: ClassVar[bool] = True
+    risk: float
+    delta: float
+
+    def __init__(self, risk: float, delta: float) -> None:
+        """Initialize the selector with its target risk and failure probability."""
+        risk = float(risk)
+        delta = float(delta)
+        if not 0.0 < risk < 1.0:
+            msg = f"risk must be in (0, 1), got {risk}."
+            raise ValueError(msg)
+        if not 0.0 < delta < 1.0:
+            msg = f"delta must be in (0, 1), got {delta}."
+            raise ValueError(msg)
+        self.risk = risk
+        self.delta = delta
+        self.threshold = None
+
+    @override
+    def __repr__(self) -> str:
+        return f"selector(risk={self.risk}, delta={self.delta})"
+
+    @property
+    def min_accepted(self) -> int:
+        """The smallest number of accepted calibration instances that can certify the target risk."""
+        return math.ceil(math.log(self.delta) / math.log1p(-self.risk) - 1e-9)
+
+    @override
+    def calibrate(self, uncertainty: object, losses: object = None) -> Self:
+        """Fit the threshold on the uncertainty and the zero-one losses of calibration predictions.
+
+        Raises:
+            TypeError: If ``losses`` is missing.
+            ValueError: If the inputs are invalid or the losses are not all 0 or 1.
+        """
+        if losses is None:
+            msg = f"{self!r} needs the losses of the calibration predictions."
+            raise TypeError(msg)
+        scores = _calibration_scores(uncertainty, "uncertainty")
+        errors = _calibration_scores(losses, "losses")
+        if errors.shape != scores.shape:
+            msg = f"uncertainty and losses must have the same length, got {scores.shape[0]} and {errors.shape[0]}."
+            raise ValueError(msg)
+        if not np.isin(errors, (0.0, 1.0)).all():
+            msg = (
+                "The risk rule needs zero-one losses (0 or 1), since its guarantee is a binomial bound on the "
+                "error rate. Use loss=zero_one_loss_per_instance, or the coverage rule for other losses."
+            )
+            raise ValueError(msg)
+
+        order = np.argsort(scores, kind="stable")
+        candidates, last_index = np.unique(scores[order][::-1], return_index=True)
+        # Number of calibration instances at or below each candidate, and the errors among them.
+        accepted = scores.shape[0] - last_index
+        error_counts = np.cumsum(errors[order])[accepted - 1]
+        passes = binom.cdf(error_counts, accepted, self.risk) <= self.delta
+        testable = accepted >= self.min_accepted
+        # Fixed-sequence testing: walk the testable candidates upward and stop at the first one that fails.
+        sequence = passes[testable]
+        num_passed = int(sequence.argmin()) if not sequence.all() else len(sequence)
+        if num_passed == 0:
+            warnings.warn(
+                f"No threshold could be certified for risk={self.risk} and delta={self.delta} with "
+                f"{scores.shape[0]} calibration instances, so every prediction will be rejected. Use more "
+                "calibration data, a larger risk, or a larger delta.",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.threshold = -math.inf
+        else:
+            self.threshold = float(candidates[testable][num_passed - 1])
+        return self
+
+
+def selector(
+    *,
+    threshold: float | None = None,
+    coverage: float | None = None,
+    risk: float | None = None,
+    delta: float | None = None,
+) -> Selector:
+    """Build the rule by which a selective predictor accepts or rejects predictions.
+
+    Pass exactly one rule:
+
+    - ``threshold``: accept where the uncertainty is at most a fixed value, see :class:`ThresholdSelector`.
+    - ``coverage``: accept a target fraction of predictions, see :class:`CoverageSelector`.
+    - ``risk`` with ``delta``: keep the error rate among accepted predictions below ``risk`` with probability
+      ``1 - delta``, see :class:`RiskSelector`.
+
+    A selector also works on its own, for example
+    ``selector(coverage=0.9).calibrate(scores).select(new_scores)``. The fitted rules work on a float64 NumPy
+    copy of the calibration values, so the threshold is the same on every backend.
+
+    Args:
+        threshold: Largest uncertainty at which a prediction is accepted.
+        coverage: Target fraction of accepted predictions, in ``(0, 1]``.
+        risk: Target error rate among accepted predictions, in ``(0, 1)``. Needs ``delta``.
+        delta: Probability with which the risk guarantee may fail, in ``(0, 1)``. Needs ``risk``.
+
+    Returns:
+        The selector.
+
+    Raises:
+        TypeError: If not exactly one rule is given, or ``risk`` and ``delta`` are not given together.
+        ValueError: If a value is outside its range.
+    """
+    if (risk is None) != (delta is None):
+        msg = "risk and delta must be given together, for example risk=0.05, delta=0.1."
+        raise TypeError(msg)
+    given = [
+        name for name, value in (("threshold", threshold), ("coverage", coverage), ("risk", risk)) if value is not None
+    ]
+    if len(given) != 1:
+        msg = (
+            "Pass exactly one rule: threshold=..., coverage=..., or risk=... with delta=...; "
+            f"got {', '.join(given) if given else 'none'}."
+        )
+        raise TypeError(msg)
+    if threshold is not None:
+        return ThresholdSelector(threshold)
+    if coverage is not None:
+        return CoverageSelector(coverage)
+    return RiskSelector(cast("float", risk), cast("float", delta))
