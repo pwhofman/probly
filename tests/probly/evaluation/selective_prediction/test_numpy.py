@@ -43,3 +43,21 @@ def test_selective_prediction_breaks_ties_by_input_order() -> None:
     losses = np.array([0.0, 10.0, 20.0, 30.0])
     _, bin_losses = selective_prediction(criterion, losses, n_bins=2)
     np.testing.assert_allclose(np.asarray(bin_losses), [15.0, 25.0])
+
+
+def test_evaluate_selective_prediction_defaults_and_working_points() -> None:
+    from probly.evaluation.selective_prediction import evaluate_selective_prediction  # noqa: PLC0415
+
+    criterion = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
+    losses = np.array([0.0, 0.0, 1.0, 0.0, 1.0])
+    result = evaluate_selective_prediction(criterion, losses)
+    assert set(result) == {"aurc", "augrc", "risk@1", "risk@1:coverage"}
+    assert result["risk@1"] == pytest.approx(0.4)
+    assert all(isinstance(value, float) for value in result.values())
+
+    result = evaluate_selective_prediction(criterion, losses, metrics=["risk@60%", "coverage@0.25"])
+    assert result["risk@60%"] == pytest.approx(1 / 3)
+    assert result["risk@60%:coverage"] == pytest.approx(0.6)
+    assert result["coverage@0.25"] == pytest.approx(0.8)
+    assert result["coverage@0.25:risk"] == pytest.approx(0.25)
+    assert evaluate_selective_prediction(criterion, losses, metrics="aurc").keys() == {"aurc"}
