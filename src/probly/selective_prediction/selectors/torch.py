@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import numpy as np
+from typing import TYPE_CHECKING
+
 import torch
 
 from ._common import to_numpy_scores
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 @to_numpy_scores.register(torch.Tensor)
 def torch_to_numpy_scores(values: torch.Tensor) -> np.ndarray:
     """Copy a tensor on any device, with or without gradients, into a float64 NumPy array."""
-    return values.detach().cpu().numpy().astype(np.float64)
+    return values.detach().to("cpu", torch.float64).numpy()

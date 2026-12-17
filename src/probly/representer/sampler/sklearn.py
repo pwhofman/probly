@@ -95,4 +95,8 @@ class SklearnEnsembleSampler[**In, Out, S: Sample](IterableSampler[In, Out, S]):
         if is_classifier(ensemble) and any(len(getattr(m, "classes_", ())) != len(ensemble.classes_) for m in members):
             msg = "Some ensemble members have not seen all classes, so their predictions cannot be stacked."
             raise NotImplementedError(msg)
+        if args and hasattr(args[0], "columns") and hasattr(args[0], "to_numpy"):
+            # The members were fitted on arrays; a data frame would make each of them warn about feature names.
+            frame: Any = args[0]
+            args = (frame.to_numpy(), *args[1:])  # ty:ignore[invalid-assignment]
         return [predict(member, *args, **kwargs) for member in members]

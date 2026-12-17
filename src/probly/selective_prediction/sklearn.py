@@ -12,6 +12,7 @@ from sklearn.utils.validation import check_is_fitted
 
 # Importing the scikit-learn predictors registers what estimators such as Gaussian processes return.
 from probly.predictor import sklearn as _sklearn_predictors  # noqa: F401
+from probly.quantification.decomposition.scoring_rule import CATEGORICAL_SCORING_RULES
 from probly.representation.distribution import CategoricalDistribution
 from probly.representer.sampler.sklearn import SklearnEnsembleSampler
 
@@ -40,7 +41,8 @@ class SklearnSelectivePredictor(SelectivePredictor, BaseEstimator):
     epistemic part. Every other estimator goes through :func:`~probly.representer.representer`.
 
     The labels given to ``fit``, ``calibrate`` and ``evaluate`` are the labels the classifier was trained on;
-    with the default loss they are mapped to class indices through ``base.classes_``.
+    with the default loss and the other classification losses of :mod:`probly.metrics` they are mapped to class
+    indices through ``base.classes_``. A custom loss receives the labels unchanged.
 
     See :func:`~probly.selective_prediction.selective_predictor` for the other arguments.
     """
@@ -85,7 +87,8 @@ class SklearnSelectivePredictor(SelectivePredictor, BaseEstimator):
     @override
     def _losses(self, loss: Callable[[Any, Any], Any], decision: object, y: object) -> np.ndarray:
         classes = getattr(self.base, "classes_", None)
-        if self.loss is None and classes is not None and isinstance(decision, CategoricalDistribution):
+        builtin_loss = self.loss is None or any(self.loss is rule for rule in CATEGORICAL_SCORING_RULES)
+        if builtin_loss and classes is not None and isinstance(decision, CategoricalDistribution):
             labels = np.asarray(y)
             classes = np.asarray(classes)
             indices = np.searchsorted(classes, labels).clip(0, len(classes) - 1)
@@ -98,8 +101,15 @@ class SklearnSelectivePredictor(SelectivePredictor, BaseEstimator):
 
     def set_params(self, **params: Any) -> Self:  # noqa: ANN401
         """Set parameters and rebuild the representer and the selector, which discards a fitted threshold."""
-        super().set_params(**params)
-        self._build()
+        previous = dict(self.__dict__)
+        try:
+            super().set_params(**params)
+            self._build()
+        except Exception:
+            # Keep the estimator as it was if the new parameters are invalid.
+            self.__dict__.clear()
+            self.__dict__.update(previous)
+            raise
         return self
 
     def fit(self, X: object, y: object = None) -> Self:  # noqa: N803

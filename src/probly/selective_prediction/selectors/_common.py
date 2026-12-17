@@ -268,6 +268,12 @@ class RiskSelector(Selector):
         # One test sequence starts at each accepted count n0, 2 n0, 4 n0, ...; delta is split over them.
         num_instances = scores.shape[0]
         max_sequences = max(1, int(math.log2(max(num_instances / self.min_accepted, 1.0))) + 1)
+        # Splitting delta moves the starting counts up; only budget for the sequences that still fit.
+        while (
+            max_sequences > 1
+            and self._min_accepted(self.delta / max_sequences) * 2 ** (max_sequences - 1) > num_instances
+        ):
+            max_sequences -= 1
         level = self.delta / max_sequences
         passes = binom.cdf(error_counts, accepted, self.risk) <= level
         start_count = self._min_accepted(level)

@@ -6,10 +6,11 @@ from collections.abc import Callable, Mapping
 import contextlib
 from dataclasses import dataclass
 import math
+import pickle
 from typing import TYPE_CHECKING, Any, Self, cast
 import warnings
 
-from flextype import flexdispatch
+from flextype import RegistrationError, flexdispatch, get_explicit_registry_classes
 import numpy as np
 
 from probly.decider import categorical_from_mean, point_from_mean
@@ -71,6 +72,17 @@ def inference_context(inputs: object) -> contextlib.AbstractContextManager[Any]:
     The default is no special context. For PyTorch tensors it is ``torch.no_grad()``.
     """
     return contextlib.nullcontext()
+
+
+def _first_array(args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> object:
+    """The first array among the inputs, looking one level into dictionaries, lists and tuples."""
+    inputs = [*args, *kwargs.values()]
+    for value in inputs:
+        nested = value.values() if isinstance(value, Mapping) else value if isinstance(value, list | tuple) else ()
+        for candidate in (value, *nested):
+            if hasattr(candidate, "shape") and hasattr(candidate, "dtype"):
+                return candidate
+    return inputs[0]
 
 
 def _is_regression(representation: object) -> bool:
@@ -225,15 +237,30 @@ class SelectivePredictor[**In, D]:
         return _resolve_representer(self.base, representer_kwargs)
 
     def __getstate__(self) -> dict[str, Any]:
-        """Return the state for pickling, without the representer, which is rebuilt on loading."""
+        """Return the state for pickling.
+
+        A representer that cannot be pickled, such as a sampler with a dispatched sample factory, is left out
+        and rebuilt from the base predictor on loading.
+        """
         state = dict(self.__dict__)
-        state.pop("representer_", None)
+        try:
+            pickle.dumps(state.get("representer_"))
+        except Exception:  # noqa: BLE001
+            state.pop("representer_", None)
+        # Predictor types declared on the base instance, for example by cast or dropout, do not survive pickling.
+        with contextlib.suppress(Exception):
+            state["_base_predictor_types"] = tuple(get_explicit_registry_classes(self.base))
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the state and rebuild the representer from the base predictor."""
+        predictor_types = state.pop("_base_predictor_types", ())
         self.__dict__.update(state)
-        self.representer_ = self._make_representer(self.representer_kwargs or {})
+        for predictor_type in predictor_types:
+            with contextlib.suppress(RegistrationError):
+                predictor_type.register_instance(self.base)
+        if "representer_" not in state:
+            self.representer_ = self._make_representer(self.representer_kwargs or {})
 
     def __repr__(self) -> str:
         """Return a short description of the selective predictor."""
@@ -280,6 +307,10 @@ class SelectivePredictor[**In, D]:
             return scoring_rule_decomposition(representation, loss)
         except NotImplementedError:
             pass
+        if _is_regression(representation) and loss is not squared_error_per_instance:
+            # A custom loss on a regression representation: the named criteria stay variances.
+            with contextlib.suppress(NotImplementedError):
+                return scoring_rule_decomposition(representation, squared_error_per_instance)
         try:
             decomposition = quantify(cast("Any", representation))
         except NotImplementedError:
@@ -364,8 +395,7 @@ class SelectivePredictor[**In, D]:
         if not args and not kwargs:
             msg = "No model input was given. Labels come first and inputs after, for example calibrate(y, x)."
             raise TypeError(msg)
-        first_input = args[0] if args else next(iter(kwargs.values()))
-        with inference_context(first_input):
+        with inference_context(_first_array(args, kwargs)):
             representation = self.representer_.represent(*args, **kwargs)
             decision = self._decide(representation)
             loss = self._task_loss(decision)
@@ -524,7 +554,8 @@ def selective_predictor[**In](
     :func:`~probly.metrics.squared_error_per_instance`, so the named criteria are variances. The variances of
     several outputs are summed.
 
-    With PyTorch inputs the model runs under ``torch.no_grad()``. Its training or evaluation mode is left as it
+    With PyTorch tensors as inputs, also inside a dictionary, list or tuple, the model runs under
+    ``torch.no_grad()``. Its training or evaluation mode is left as it
     is. All instances are processed in one batch.
 
     Args:

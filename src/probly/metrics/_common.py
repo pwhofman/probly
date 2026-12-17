@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, cast, overload
 
 from flextype import flexdispatch
 from ndlike.array_like import WeakArrayLike
+import numpy as np
 
 from probly.representation.conformal_set._common import IntervalConformalSet, OneHotConformalSet
 from probly.representation.credal_set._common import (
@@ -838,11 +839,21 @@ def squared_error_per_instance(y_pred: object, y_true: object) -> object:
     Returns:
         The squared error of each prediction, of shape ``(n,)``. Errors of multi-output predictions are summed
         over the outputs.
+
+    Raises:
+        ValueError: If the targets do not have the shape of the predictions, up to one trailing axis of size one.
     """
     from probly.representation.distribution import GaussianDistribution  # noqa: PLC0415
 
     predicted = cast("Any", y_pred.mean if isinstance(y_pred, GaussianDistribution) else y_pred)
-    errors = (predicted - cast("Any", y_true).reshape(predicted.shape)) ** 2
+    target = cast("Any", y_true)
+    if not (hasattr(target, "reshape") and hasattr(target, "shape")):
+        target = np.asarray(target)
+    shape, target_shape = tuple(predicted.shape), tuple(target.shape)
+    if target_shape not in (shape, (*shape, 1), shape[:-1] if shape[-1:] == (1,) else None):
+        msg = f"Targets of shape {target_shape} do not match predictions of shape {shape}."
+        raise ValueError(msg)
+    errors = (predicted - target.reshape(shape)) ** 2
     if errors.ndim > 1:
         errors = errors.reshape(errors.shape[0], -1).sum(-1)
     return errors

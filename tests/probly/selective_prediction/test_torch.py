@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pickle
+
 import numpy as np
 import pytest
 
@@ -116,3 +118,41 @@ def test_risk_rule_with_torch_labels(trained: torch.nn.Module) -> None:
     sp = selective_predictor(model, criterion="total", risk=0.3, delta=0.2).calibrate(Y[CALIB], X[CALIB])
     assert sp.is_calibrated
     assert isinstance(sp.threshold_, float)
+
+
+def test_no_grad_also_for_tensors_inside_a_dictionary(trained: torch.nn.Module) -> None:
+    class DictModel(torch.nn.Module):
+        def __init__(self, net: torch.nn.Module) -> None:
+            super().__init__()
+            self.net = net
+
+        def forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+            return self.net(batch["x"])
+
+    model = cast(DictModel(trained).eval(), predictor_type="logit_classifier")
+    out = selective_predictor(model, criterion="total", threshold=0.2).predict({"x": X[TEST]})
+    assert not out.uncertainty.requires_grad
+
+
+def test_pickle_round_trip_of_a_cast_model(trained: torch.nn.Module) -> None:
+    model = cast(trained.eval(), predictor_type="logit_classifier")
+    sp = selective_predictor(model, criterion="total", coverage=0.8).calibrate(None, X[CALIB])
+    restored = pickle.loads(pickle.dumps(sp))  # noqa: S301
+    assert restored.threshold_ == sp.threshold_
+    torch.testing.assert_close(restored.predict(X[TEST]).uncertainty, sp.predict(X[TEST]).uncertainty)
+
+
+def test_pickle_round_trip_of_a_dropout_model(trained: torch.nn.Module) -> None:
+    model = dropout(trained, p=0.2, predictor_type="logit_classifier")
+    sp = selective_predictor(model, criterion="total", coverage=0.8, num_samples=5).calibrate(None, X[CALIB])
+    restored = pickle.loads(pickle.dumps(sp))  # noqa: S301
+    assert restored.threshold_ == sp.threshold_
+    assert restored.predict(X[TEST]).uncertainty.shape == (100,)
+
+
+def test_low_precision_scores_calibrate() -> None:
+    scores = torch.linspace(0, 1, 11, dtype=torch.bfloat16)
+    assert selective_predictor  # the selectors accept any floating point tensor
+    from probly.selective_prediction import selector  # noqa: PLC0415
+
+    assert selector(coverage=0.5).calibrate(scores).is_calibrated

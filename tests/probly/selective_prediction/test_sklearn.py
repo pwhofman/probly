@@ -5,6 +5,7 @@ from __future__ import annotations
 import pickle
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessR
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.utils.validation import check_is_fitted
 
+from probly.metrics import squared_error_per_instance, zero_one_loss_per_instance
 from probly.quantification import mutual_information
 from probly.representation.distribution import CategoricalDistributionSample, GaussianDistribution
 from probly.representer import representer
@@ -236,3 +238,60 @@ def test_gaussian_process_works_in_a_fresh_interpreter() -> None:
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
     assert result.returncode == 0, result.stderr
     assert 0.4 <= float(result.stdout.strip().splitlines()[-1]) <= 0.7
+
+
+def test_builtin_loss_maps_labels_like_the_default_loss() -> None:
+    labels = np.where(Y == 1, 1, -1)
+    estimator = LogisticRegression().fit(X[TRAIN], labels[TRAIN])
+    default = selective_predictor(estimator, criterion="total", coverage=0.8).fit(X[CALIB])
+    explicit = selective_predictor(estimator, criterion="total", coverage=0.8, loss=zero_one_loss_per_instance).fit(
+        X[CALIB]
+    )
+    expected = 1.0 - estimator.score(X[TEST], labels[TEST])
+    assert default.evaluate(labels[TEST], X[TEST])["risk@1"] == pytest.approx(expected)
+    assert explicit.evaluate(labels[TEST], X[TEST])["risk@1"] == pytest.approx(expected)
+
+
+def test_failed_set_params_leaves_the_estimator_unchanged(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", risk=0.2, delta=0.1).fit(X[CALIB], Y[CALIB])
+    threshold = sp.threshold_
+    with pytest.raises(TypeError):
+        sp.set_params(coverage=0.5)
+    assert sp.get_params(deep=False)["coverage"] is None
+    assert sp.threshold_ == threshold
+    assert isinstance(clone(sp), SklearnSelectivePredictor)
+
+
+def test_data_frames_and_series_are_accepted() -> None:
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame(X, columns=["a", "b"])
+    estimator = RandomForestClassifier(10, min_samples_leaf=5, random_state=0).fit(frame[TRAIN], Y[TRAIN])
+    sp = selective_predictor(estimator, criterion="total", coverage=0.8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sp.fit(frame[CALIB])
+        assert "selected:risk" in sp.evaluate(pd.Series(Y[TEST]), frame[TEST])
+    regressor = GaussianProcessRegressor(alpha=1.0).fit(XR[RTRAIN], YR[RTRAIN])
+    rp = selective_predictor(regressor, criterion="total", coverage=0.8).fit(XR[RCALIB])
+    assert rp.evaluate(pd.Series(YR[RTEST]), XR[RTEST])["risk@1"] == pytest.approx(
+        rp.evaluate(list(YR[RTEST]), XR[RTEST])["risk@1"]
+    )
+
+
+def test_regression_with_a_zero_one_loss_supports_the_risk_rule() -> None:
+    estimator = GaussianProcessRegressor(alpha=1.0).fit(XR[RTRAIN], YR[RTRAIN])
+
+    def too_far(decision: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return (np.abs(decision - y) > 60.0).astype(float)
+
+    sp = selective_predictor(estimator, criterion="total", risk=0.3, delta=0.2, loss=too_far)
+    sp.fit(XR[RCALIB], YR[RCALIB])
+    out = sp.predict(XR[RTEST])
+    _, std = estimator.predict(XR[RTEST], return_std=True)
+    np.testing.assert_allclose(out.uncertainty, std**2)
+
+
+def test_squared_error_rejects_mismatched_shapes() -> None:
+    with pytest.raises(ValueError, match="do not match"):
+        squared_error_per_instance(np.zeros((2, 3)), np.zeros((3, 2)))
+    np.testing.assert_allclose(squared_error_per_instance(np.ones((3, 1)), np.zeros(3)), np.ones(3))

@@ -67,6 +67,10 @@ are passed through:
                         criterion="epistemic", coverage=0.9)
     selective_predictor(fitted_random_forest, criterion="total", coverage=0.9)
 
+A model must say what it predicts. A network built without a
+``predictor_type`` is taken to return point predictions, which makes it a
+regressor here.
+
 Criterion
 ---------
 
@@ -127,11 +131,14 @@ Rule
 
 The coverage rule takes a quantile of the calibration scores with the
 finite-sample correction of split conformal prediction, so the expected
-coverage on new data is at least the target. The risk rule gives a
-distribution-free guarantee on the error rate by testing thresholds with exact
-binomial tests :cite:p:`angelopoulosLearnThenTest2021`, in the spirit of
-selective classification with guaranteed risk
-:cite:p:`geifmanSelectiveClassification2017`. A fixed threshold gives no
+coverage on new data is at least the target. The risk rule bounds the error
+rate by testing thresholds with exact binomial tests
+:cite:p:`angelopoulosLearnThenTest2021`, in the spirit of selective
+classification with guaranteed risk
+:cite:p:`geifmanSelectiveClassification2017`. It takes its candidate
+thresholds from the calibration scores, which the published proof does not
+cover; that the guarantee holds for this choice is checked by simulation in
+the test suite. A fixed threshold gives no
 guarantee; on the error probability it is the classical reject option of
 :cite:t:`chowOptimumRecognition1970`. Both guarantees assume that calibration
 and new data come from the same distribution.
@@ -158,7 +165,7 @@ criterion is at ranking mistakes, and what the fitted rule achieves:
     #  'selected:coverage': 0.838, 'selected:risk': 0.041}
 
 ``aurc`` is the area under the risk-coverage curve
-:cite:p:`geifmanSelectiveClassification2017` and ``augrc`` the area under the
+:cite:p:`geifmanBiasReduced2019` and ``augrc`` the area under the
 generalized risk-coverage curve :cite:p:`traubOvercomingCommonFlaws2024`; lower
 is better for both. ``risk@0.8`` and ``coverage@0.05`` give single operating
 points. The same metrics are available for arrays of scores and losses in
@@ -191,7 +198,9 @@ Regression
 For models that predict a Gaussian, such as a Gaussian process, and for
 ensembles of regressors, such as a forest, the decision is the mean, the loss
 is the squared error and the named criteria are variances. The coverage and
-threshold rules apply; the risk rule needs a zero-one loss.
+threshold rules apply. The risk rule needs a loss that is 0 or 1, for example
+``loss=lambda prediction, y: abs(prediction - y) > tolerance``; the named
+criteria stay variances.
 
 .. code-block:: python
 

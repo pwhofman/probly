@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from flextype import flexdispatch
 
@@ -181,7 +181,10 @@ def _sample_decomposition(representation: Sample, loss: ScoringRule) -> Decompos
 def _categorical_decomposition(representation: CategoricalDistribution, loss: ScoringRule) -> Decomposition:
     if not any(loss is rule for rule in CATEGORICAL_SCORING_RULES):
         raise _unsupported(representation, loss)
-    return ConstantTotalDecomposition(_generalized_entropy(loss, representation.probabilities))
+    probabilities = cast("Any", representation.probabilities)
+    # A NaN probability must give a NaN uncertainty, so that a selector rejects the instance.
+    total = _generalized_entropy(loss, probabilities) + 0.0 * probabilities.sum(-1)
+    return ConstantTotalDecomposition(total)
 
 
 @scoring_rule_decomposition.register(DirichletDistribution)

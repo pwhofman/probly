@@ -267,3 +267,19 @@ def test_repr_names_criterion_and_rule() -> None:
     assert isinstance(sp.selector_, ThresholdSelector)
     assert "criterion='total'" in repr(sp)
     assert "threshold=0.3" in repr(sp)
+
+
+def test_nan_probabilities_are_rejected() -> None:
+    probs = PROBS[TEST, 0].copy()
+    probs[0] = np.nan
+    out = selective_predictor(SingleRepresenter(), criterion="total", threshold=0.9).predict(probs)
+    assert np.isnan(out.uncertainty[0])
+    assert not out.accepted[0]
+    assert out.accepted[1:].any()
+
+
+def test_picklable_representer_is_kept() -> None:
+    rep = SingleRepresenter()
+    rep.marker = "kept"
+    sp = selective_predictor(rep, criterion="total", threshold=0.3)
+    assert pickle.loads(pickle.dumps(sp)).representer_.marker == "kept"  # noqa: S301
