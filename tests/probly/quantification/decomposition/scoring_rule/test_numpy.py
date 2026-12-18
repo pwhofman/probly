@@ -140,7 +140,8 @@ def test_single_categorical_gives_total_only() -> None:
 
 
 def test_dirichlet_zero_one_loss() -> None:
-    alphas = np.array([[5.0, 1.0, 1.0], [1.0, 1.0, 1.0]])
+    # Diffuse Dirichlets: their epistemic part is far larger than the noise of its Monte-Carlo estimate.
+    alphas = np.array([[2.0, 2.0, 2.0], [1.0, 1.0, 1.0]])
     decomposition = scoring_rule_decomposition(NumpyDirichletDistribution(alphas), zero_one_loss_per_instance)
     assert isinstance(decomposition, DirichletZeroOneDecomposition)
     np.testing.assert_allclose(decomposition.total, 1.0 - (alphas / alphas.sum(-1, keepdims=True)).max(-1))
