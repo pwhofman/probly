@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
+import copy
 from dataclasses import dataclass
 import math
 import pickle
@@ -136,7 +137,8 @@ def _resolve_selector(
         if shorthand:
             msg = "Pass either selector=... or one of threshold=..., coverage=..., risk=... with delta=..., not both."
             raise TypeError(msg)
-        return rule
+        # A copy, so that fitting this predictor does not change the selector of another one.
+        return copy.deepcopy(rule)
     try:
         return build_selector(threshold=threshold, coverage=coverage, risk=risk, delta=delta)
     except TypeError as error:
@@ -573,7 +575,7 @@ def selective_predictor[**In](
             :func:`~probly.metrics.zero_one_loss_per_instance` for categorical decisions and
             :func:`~probly.metrics.squared_error_per_instance` otherwise.
         selector: A ready :class:`~probly.selective_prediction.selectors.Selector`, instead of the three
-            shorthand rules. ``calibrate`` fits it in place.
+            shorthand rules. The predictor works on a copy, which is available as ``selector_``.
         threshold: Rule: largest uncertainty at which a prediction is accepted.
         coverage: Rule: target fraction of accepted predictions, in ``(0, 1]``.
         risk: Rule: target error rate among accepted predictions, in ``(0, 1)``. Needs ``delta``.

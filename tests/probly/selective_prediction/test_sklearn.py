@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip("sklearn")
 
 from sklearn.base import clone
-from sklearn.datasets import make_moons, make_regression
+from sklearn.datasets import make_classification, make_moons, make_regression
 from sklearn.ensemble import (
     BaggingClassifier,
     ExtraTreesClassifier,
@@ -31,7 +31,7 @@ from probly.quantification import mutual_information
 from probly.representation.distribution import CategoricalDistributionSample, GaussianDistribution
 from probly.representer import representer
 from probly.representer.sampler.sklearn import SklearnEnsembleSampler
-from probly.selective_prediction import SelectivePredictor, selective_predictor
+from probly.selective_prediction import SelectivePredictor, selective_predictor, selector
 from probly.selective_prediction.sklearn import SklearnSelectivePredictor
 
 X, Y = make_moons(600, noise=0.3, random_state=0)
@@ -221,9 +221,22 @@ def test_ensemble_sampler_rejects_other_estimators() -> None:
         SklearnEnsembleSampler(LogisticRegression())
     with pytest.raises(NotFittedError):
         SklearnEnsembleSampler(RandomForestClassifier(5)).represent(X[TEST])
-    subsampled = BaggingClassifier(n_estimators=5, max_features=0.5, random_state=0).fit(X[TRAIN], Y[TRAIN])
-    with pytest.raises(NotImplementedError, match="subsample features"):
-        SklearnEnsembleSampler(subsampled).represent(X[TEST])
+
+
+@pytest.mark.parametrize("options", [{"max_features": 0.5}, {"bootstrap_features": True}])
+def test_bagging_members_get_their_own_feature_columns(options: dict[str, object]) -> None:
+    features, labels = make_classification(400, 6, n_informative=4, random_state=0)
+    bagging = BaggingClassifier(LogisticRegression(), n_estimators=8, random_state=0, **options)
+    bagging.fit(features[:300], labels[:300])
+    out = selective_predictor(bagging, criterion="total", threshold=1.0).predict(features[300:])
+    np.testing.assert_allclose(out.decision.probabilities, bagging.predict_proba(features[300:]), atol=1e-12)
+
+
+def test_cloned_predictor_with_a_selector_is_not_calibrated(forest: RandomForestClassifier) -> None:
+    sp = selective_predictor(forest, criterion="total", selector=selector(coverage=0.8)).fit(X[CALIB])
+    assert sp.is_calibrated
+    assert not clone(sp).is_calibrated
+    assert not sp.set_params(keep_representation=False).is_calibrated
 
 
 def test_gaussian_process_works_in_a_fresh_interpreter() -> None:

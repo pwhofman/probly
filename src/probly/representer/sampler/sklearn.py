@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, override
 
+import numpy as np
 from sklearn.base import BaseEstimator, is_classifier
 from sklearn.ensemble import BaseEnsemble
 from sklearn.utils.validation import check_is_fitted
@@ -53,7 +54,7 @@ class SklearnEnsembleSampler[**In, Out, S: Sample](IterableSampler[In, Out, S]):
     A random forest averages its trees, so through ``predict_proba`` it looks like one distribution with total
     uncertainty only. Reading the members in ``estimators_`` one by one keeps their disagreement, which is the
     epistemic part. This works for ensembles whose members predict on the same inputs and outputs as the ensemble
-    itself: random forests, extra trees and bagging without feature subsampling, for classification and regression.
+    itself: random forests, extra trees and bagging, for classification and regression.
     Boosting ensembles are not a sample of exchangeable members and are not supported.
 
     ``probly.representer.representer(forest)`` still gives the single averaged distribution. Build this
@@ -87,10 +88,6 @@ class SklearnEnsembleSampler[**In, Out, S: Sample](IterableSampler[In, Out, S]):
         if is_classifier(ensemble) and getattr(ensemble, "n_outputs_", 1) > 1:
             msg = "Multi-output classification ensembles are not supported."
             raise NotImplementedError(msg)
-        features = getattr(ensemble, "estimators_features_", None)
-        if features is not None and any(len(f) != ensemble.n_features_in_ for f in features):
-            msg = "Bagging ensembles that subsample features are not supported."
-            raise NotImplementedError(msg)
         members = list(ensemble.estimators_)
         if is_classifier(ensemble) and any(len(getattr(m, "classes_", ())) != len(ensemble.classes_) for m in members):
             msg = "Some ensemble members have not seen all classes, so their predictions cannot be stacked."
@@ -99,4 +96,12 @@ class SklearnEnsembleSampler[**In, Out, S: Sample](IterableSampler[In, Out, S]):
             # The members were fitted on arrays; a data frame would make each of them warn about feature names.
             frame: Any = args[0]
             args = (frame.to_numpy(), *args[1:])  # ty:ignore[invalid-assignment]
-        return [predict(member, *args, **kwargs) for member in members]
+        features = getattr(ensemble, "estimators_features_", None)
+        if features is None:
+            return [predict(member, *args, **kwargs) for member in members]
+        # Bagging trains each member on its own selection of feature columns, possibly shuffled or repeated.
+        inputs: Any = np.asarray(args[0])
+        return [
+            predict(member, inputs[:, columns], *args[1:], **kwargs)
+            for member, columns in zip(members, features, strict=True)
+        ]

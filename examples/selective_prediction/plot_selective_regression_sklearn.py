@@ -78,11 +78,16 @@ print(f"Mean squared error on accepted inputs: {result['selected:risk']:.3f}")
 # %%
 # Where the models abstain
 # ------------------------
-# Both models answer where they have seen data. The Gaussian process is
-# unsure in the whole gap. The trees of the forest only disagree near the
-# edges of the gap, where the bootstrap samples differ; in the middle all
-# trees extrapolate in the same way, so tree disagreement does not flag it.
-# The criterion can only be as good as the uncertainty of the model behind it.
+# The Gaussian process is unsure in the whole gap, abstains there, and its
+# error on the accepted inputs is much lower than on all inputs.
+#
+# The forest is a cautionary case: abstaining makes its error *worse*. Its
+# trees only disagree near the edges of the gap, where the bootstrap samples
+# differ. In the middle of the gap all trees extrapolate in the same way, so
+# tree disagreement does not flag it and the forest keeps answering exactly
+# where it is most wrong. A criterion can only be as good as the uncertainty
+# of the model behind it, so always check it with ``evaluate`` on held-out
+# data.
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)
 for ax, out, name in ((axes[0], out_gp, "Gaussian process"), (axes[1], out_forest, "Random forest")):

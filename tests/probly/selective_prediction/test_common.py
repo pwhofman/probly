@@ -174,12 +174,15 @@ def test_threshold_rule_calibrate_is_a_no_op() -> None:
     assert sp.threshold_ == 0.25
 
 
-def test_selector_instance_is_fitted_in_place() -> None:
+def test_selector_instance_is_copied() -> None:
     rule = CoverageSelector(0.5)
-    sp = selective_predictor(MembersRepresenter(), criterion="total", selector=rule)
-    sp.calibrate(None, PROBS[CALIB])
-    assert sp.selector_ is rule
-    assert rule.is_calibrated
+    first = selective_predictor(MembersRepresenter(), criterion="total", selector=rule)
+    second = selective_predictor(MembersRepresenter(), criterion="total", selector=rule)
+    first.calibrate(None, PROBS[CALIB])
+    assert first.is_calibrated
+    assert isinstance(first.selector_, CoverageSelector)
+    assert not rule.is_calibrated
+    assert not second.is_calibrated
 
 
 def test_evaluate_matches_the_metrics_and_predict() -> None:
