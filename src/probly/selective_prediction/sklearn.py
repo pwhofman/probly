@@ -4,13 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Self, override
 
-import numpy as np
 from sklearn.base import BaseEstimator
 from sklearn.exceptions import NotFittedError
 from sklearn.utils.validation import check_is_fitted
-
-from probly.quantification.decomposition.scoring_rule import CATEGORICAL_SCORING_RULES
-from probly.representation.distribution import CategoricalDistribution
 
 from ._common import _SelectivePredictorBase, selective_predictor_generator
 
@@ -42,33 +38,6 @@ class SklearnSelectivePredictor[**In, D](_SelectivePredictorBase[In, D], BaseEst
     @estimator.setter
     def estimator(self, value: BaseEstimator) -> None:
         self.predictor = value
-
-    def _classes(self, decision: object) -> np.ndarray | None:
-        """The labels of the wrapped classifier, if the decision is a distribution over its classes."""
-        classes = getattr(self.predictor, "classes_", None)
-        if classes is None or not isinstance(decision, CategoricalDistribution):
-            return None
-        return np.asarray(classes)
-
-    @override
-    def _prediction(self, decision: D) -> Any:
-        prediction = super()._prediction(decision)
-        classes = self._classes(decision)
-        return prediction if classes is None else classes[np.asarray(prediction)]
-
-    @override
-    def _losses(self, decision: D, y: object) -> np.ndarray:
-        classes = self._classes(decision)
-        builtin_loss = self.loss is None or any(self.loss is rule for rule in CATEGORICAL_SCORING_RULES)
-        if builtin_loss and classes is not None:
-            labels = np.asarray(y)
-            indices = np.searchsorted(classes, labels).clip(0, len(classes) - 1)
-            unknown = classes[indices] != labels
-            if unknown.any():
-                msg = f"The labels contain values the classifier was not trained on: {np.unique(labels[unknown])}."
-                raise ValueError(msg)
-            y = indices
-        return super()._losses(decision, y)
 
     @override
     def _not_calibrated_error(self) -> Exception:

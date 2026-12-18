@@ -235,7 +235,9 @@ and is not refitted.
 Random forests, extra trees and bagging ensembles are ensembles in ``probly``
 and are read member by member, so they have an aleatoric and an epistemic part. Fully grown trees have pure
 leaves and therefore no aleatoric part; ``min_samples_leaf`` above one changes
-that.
+that. A forest inside a ``Pipeline`` is seen as one classifier and has only
+a total uncertainty; transform the inputs first and pass the forest itself to
+keep the parts.
 
 PyTorch
 =======
@@ -253,8 +255,13 @@ For models that predict a Gaussian, such as a Gaussian process, and for
 ensembles of regressors, such as a forest, the decision is the mean, the loss
 is the squared error and the named criteria are variances. The coverage and
 threshold rules apply. The risk rule needs a loss that is 0 or 1, for example
-``loss=lambda prediction, y: abs(prediction - y) > tolerance``; the named
-criteria stay variances.
+"off by more than a tolerance". The criterion names are defined for the
+built-in losses only, so the variance is then passed as a function:
+
+.. code-block:: python
+
+    selective_predictor(gp, criterion=lambda gaussian: gaussian.var, risk=0.1, delta=0.1,
+                        loss=lambda prediction, y: abs(prediction - y) > tolerance)
 
 .. code-block:: python
 

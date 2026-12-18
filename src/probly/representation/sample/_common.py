@@ -215,6 +215,10 @@ create_sample: Flexdispatch[Any, Sample] = flexdispatch(
     ListSample.from_iterable,
     dispatch_on=first_element,
 )
+# The dispatcher takes the name of its default implementation; under its own name it is pickled by reference,
+# which representers that hold it as their sample factory rely on.
+create_sample.__name__ = "create_sample"
+create_sample.__qualname__ = "create_sample"
 
 
 @create_sample.register(Sample)

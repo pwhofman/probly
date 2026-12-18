@@ -64,6 +64,7 @@ net = ...  # get neural network
 model = dropout(net, p=0.25, predictor_type="logit_classifier")
 
 train(model)  # train model as usual
+model.eval()  # dropout stays active for the uncertainty
 
 # criterion: total uncertainty; rule: answer about 80% of inputs
 sp = selective_predictor(model, criterion="total", coverage=0.8, num_samples=50)
@@ -73,7 +74,7 @@ out = sp.predict(x_new)  # out.prediction, out.uncertainty, out.accepted
 print(sp.evaluate(y_test, x_test))
 ```
 
-Output:
+Output (illustrative):
 
 ```text
 {'aurc': 0.02, 'augrc': 0.015, 'risk': 0.08, 'coverage': 0.838, 'selective_risk': 0.041}
@@ -81,7 +82,8 @@ Output:
 
 The model answers 84% of the test inputs and is wrong on 4.1% of those, instead of 8% on all of them.
 Ask for a guarantee instead with `risk=0.05, delta=0.1`, select on `"epistemic"` uncertainty,
-or pass a fitted scikit-learn random forest or Gaussian process instead of a network.
+or pass a fitted scikit-learn random forest or Gaussian process instead of a network
+(without `num_samples`, which only sampling methods such as dropout take).
 
 The selective predictor is built from `probly`'s pipeline stages. Each stage can also be used on its own,
 for example to detect out-of-distribution inputs:

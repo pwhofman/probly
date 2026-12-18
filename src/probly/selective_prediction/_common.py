@@ -255,7 +255,8 @@ def _resolve_representer(predictor: object, representer_kwargs: Mapping[str, Any
     except TypeError as error:
         error.add_note(
             f"The selective predictor passes every keyword other than {_OWN_KEYWORDS} on to "
-            "probly.representer.representer. Sampling methods such as MC dropout need num_samples."
+            "probly.representer.representer. Sampling methods such as MC dropout need num_samples; models "
+            "that do not sample, such as ensembles, forests and plain classifiers, take none."
         )
         raise
     except NotImplementedError as error:
@@ -265,7 +266,7 @@ def _resolve_representer(predictor: object, representer_kwargs: Mapping[str, Any
             "predictor_type='logit_classifier'); for a regressor that returns a mean and a variance, "
             "cast(model, predictor_type='gaussian_distribution_predictor'). A regressor that returns only a "
             "point prediction has no uncertainty of its own: pass an ensemble, for example a list of fitted "
-            "regressors."
+            "regressors. A scikit-learn classifier needs predict_proba, for example SVC(probability=True)."
         )
         raise
 
@@ -425,11 +426,40 @@ class _SelectivePredictorBase[**In, D](ABC):
 
     def _prediction(self, decision: D) -> Any:  # noqa: ANN401
         """What the user reads off the decision, see :attr:`SelectivePrediction.prediction`."""
-        return _prediction_from_decision(decision)
+        prediction = _prediction_from_decision(decision)
+        classes = self._classes(decision)
+        return prediction if classes is None else classes[_to_numpy(prediction).astype(np.intp)]
+
+    def _classes(self, decision: object) -> np.ndarray | None:
+        """The labels behind the class indices, for models that carry them as ``classes_`` like scikit-learn's.
+
+        A list of models has labels if all its members agree on them.
+        """
+        if not isinstance(decision, CategoricalDistribution):
+            return None
+        members = self.predictor if isinstance(self.predictor, list | tuple) else [self.predictor]
+        labels = [getattr(member, "classes_", None) for member in members]
+        if not labels or any(label is None for label in labels):
+            return None
+        classes = np.asarray(labels[0])
+        if any(not np.array_equal(classes, np.asarray(label)) for label in labels[1:]):
+            msg = "The members of the ensemble were trained on different classes_, so their predictions do not align."
+            raise ValueError(msg)
+        return classes
 
     def _losses(self, decision: D, y: object) -> np.ndarray:
         """The task loss of every decision, as a float64 NumPy array."""
         loss = self.loss or _default_loss(decision)
+        classes = self._classes(decision)
+        if classes is not None and any(loss is rule for rule in CATEGORICAL_SCORING_RULES):
+            # The built-in losses take class indices, the user gives the labels the model was trained on.
+            labels = np.asarray(y)
+            indices = np.searchsorted(classes, labels).clip(0, len(classes) - 1)
+            unknown = classes[indices] != labels
+            if unknown.any():
+                msg = f"The labels contain values the classifier was not trained on: {np.unique(labels[unknown])}."
+                raise ValueError(msg)
+            y = indices
         try:
             losses = _to_numpy(loss(decision, y))
         except Exception as error:

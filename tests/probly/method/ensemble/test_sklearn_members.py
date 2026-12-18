@@ -24,6 +24,7 @@ from sklearn.ensemble import (
 from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
 
 from probly.method.conformal import conformal_absolute_error, conformal_lac
 from probly.method.ensemble import EnsembleCategoricalDistributionPredictor, EnsemblePredictor, ensemble
@@ -195,15 +196,30 @@ def test_multi_output_classifier_is_rejected() -> None:
         representer(model).represent(X[TEST])
 
 
-def test_members_that_have_not_seen_all_classes_are_rejected() -> None:
+def test_members_that_have_not_seen_all_classes_get_zero_probability_there() -> None:
     labels = np.zeros(40, dtype=int)
     labels[:2] = 1
     model = BaggingClassifier(KNeighborsClassifier(1), n_estimators=20, max_samples=3, random_state=0)
     model.fit(X[:40], labels)
     assert any(len(member.classes_) < 2 for member in model.estimators_)
 
-    with pytest.raises(NotImplementedError, match="not seen all classes"):
-        representer(model).represent(X[TEST])
+    sample = representer(model).represent(X[TEST])
+    np.testing.assert_allclose(sample.sample_mean().probabilities, model.predict_proba(X[TEST]))
+
+
+def test_members_without_probabilities_vote() -> None:
+    labels = np.asarray(["a", "b", "c"])[np.arange(60) % 3]
+    model = BaggingClassifier(SVC(), n_estimators=5, random_state=0).fit(X[:60], labels)
+    sample = representer(model).represent(X[TEST])
+    np.testing.assert_allclose(sample.sample_mean().probabilities, model.predict_proba(X[TEST]))
+
+
+def test_bagging_with_feature_subsets_takes_sparse_inputs() -> None:
+    sparse = pytest.importorskip("scipy.sparse")
+    labels = np.arange(60) % 3
+    model = BaggingClassifier(LogisticRegression(), max_features=0.5, random_state=0).fit(X[:60], labels)
+    sample = representer(model).represent(sparse.csr_matrix(X[TEST]))
+    np.testing.assert_allclose(sample.sample_mean().probabilities, model.predict_proba(X[TEST]))
 
 
 @pytest.mark.parametrize("model", [RandomForestClassifier(5), RandomForestRegressor(5), BaggingClassifier()])

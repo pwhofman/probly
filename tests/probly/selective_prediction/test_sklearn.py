@@ -446,3 +446,42 @@ def test_squared_error_rejects_mismatched_shapes() -> None:
     with pytest.raises(ValueError, match="do not match"):
         squared_error_per_instance(np.zeros((2, 3)), np.zeros((3, 2)))
     np.testing.assert_allclose(squared_error_per_instance(np.ones((3, 1)), np.zeros(3)), np.ones(3))
+
+
+def test_a_forest_predictor_can_be_pickled_and_copied() -> None:
+    import copy  # noqa: PLC0415
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(120, 4))
+    y = (x[:, 0] > 0).astype(int)
+    forest = RandomForestClassifier(n_estimators=5, min_samples_leaf=3, random_state=0).fit(x, y)
+    sp = selective_predictor(forest, criterion="total", coverage=0.8).fit(x)
+    for restored in (pickle.loads(pickle.dumps(sp)), copy.deepcopy(sp)):  # noqa: S301
+        assert restored.threshold_ == sp.threshold_
+        np.testing.assert_array_equal(restored.predict(x).accepted, sp.predict(x).accepted)
+
+
+def test_a_list_of_classifiers_keeps_their_labels() -> None:
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(300, 4))
+    y = np.where(x[:, 0] > 0.5, 1, -1)
+    members = [LogisticRegression().fit(x[i::3], y[i::3]) for i in range(3)]
+    sp = selective_predictor(members, criterion="epistemic", threshold=1.0)
+    out = sp.predict(x)
+    assert set(np.unique(out.prediction)) <= {-1, 1}
+    assert sp.evaluate(y, x)["risk"] == pytest.approx(np.mean(out.prediction != y))
+
+
+def test_risk_rule_for_regression_with_a_tolerance_loss() -> None:
+    rng = np.random.default_rng(0)
+    x = rng.uniform(-3, 3, size=(200, 1))
+    y = np.sin(x[:, 0]) + rng.normal(scale=0.1, size=200)
+    gp = GaussianProcessRegressor(alpha=0.01).fit(x[:50], y[:50])
+    sp = selective_predictor(
+        gp,
+        criterion=lambda gaussian: gaussian.var,
+        risk=0.3,
+        delta=0.1,
+        loss=lambda prediction, target: np.abs(prediction - target) > 0.3,
+    ).fit(x[50:], y[50:])
+    assert sp.is_calibrated

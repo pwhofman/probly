@@ -57,6 +57,7 @@ for _ in range(200):
     loss = nn.functional.cross_entropy(model(x_train), t_train)
     loss.backward()
     optimizer.step()
+model.eval()  # the dropout layers of the method stay active for the uncertainty
 
 # %%
 # Build and calibrate
