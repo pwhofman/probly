@@ -142,3 +142,54 @@ plt.show()
 # to, and pays for that with some coverage. When a calibration set cannot
 # certify any threshold, the rule warns and rejects everything rather than
 # break the promise. More calibration data makes both rarer.
+#
+# Learn then Test or SGR
+# ----------------------
+# The risk rule has two methods. The default, ``method="learn_then_test"``,
+# walks the thresholds from strict to lenient in a few test sequences. The
+# other, ``method="sgr"``, is selective classification with guaranteed risk
+# (Geifman and El-Yaniv, 2017), a binary search over the thresholds. Both give
+# the same kind of guarantee. SGR spends ``delta`` on more tests, so each test
+# is stricter and it needs more calibration data to certify the same threshold.
+# The comparison draws 300 calibration sets of each size.
+
+sizes = [250, 500, 1000, 2000, 4000]
+methods = {"learn_then_test": "Learn then Test (default)", "sgr": "SGR"}
+mean_coverage = {method: [] for method in methods}
+print(f"{'size':>5} {'method':>16} {'coverage':>9} {'above target':>13} {'rejects all':>12}")
+for size in sizes:
+    draws = [rng.permutation(len(u_all)) for _ in range(300)]
+    for method in methods:
+        above, coverage_of_draws = [], []
+        for order in draws:
+            calib, rest = order[:size], order[size:]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                rule = selector(risk=RISK, delta=DELTA, method=method).calibrate(u_all[calib], loss_all[calib])
+            accepted = rule.select(u_all[rest])
+            coverage_of_draws.append(accepted.mean())
+            above.append(accepted.any() and loss_all[rest][accepted].mean() > RISK)
+        coverage_of_draws = np.array(coverage_of_draws)
+        mean_coverage[method].append(coverage_of_draws.mean())
+        print(
+            f"{size:>5} {method:>16} {coverage_of_draws.mean():>9.3f} {np.mean(above):>13.1%} "
+            f"{np.mean(coverage_of_draws == 0):>12.1%}"
+        )
+
+fig, ax = plt.subplots(figsize=(6, 3.6))
+for method, label in methods.items():
+    ax.plot(sizes, mean_coverage[method], marker="o", label=label)
+ax.set_xscale("log")
+ax.set_xticks(sizes, [str(size) for size in sizes])
+ax.minorticks_off()
+ax.set_xlabel("Number of calibration points")
+ax.set_ylabel("Mean coverage")
+ax.set_title(f"Coverage certified for an error rate of {RISK}")
+ax.legend()
+fig.tight_layout()
+plt.show()
+
+# %%
+# Both methods keep their promise. With little calibration data Learn then
+# Test certifies clearly more; with a lot of data the two agree. SGR is the
+# method to pick when results should be comparable to papers that use it.

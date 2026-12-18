@@ -283,3 +283,14 @@ def test_picklable_representer_is_kept() -> None:
     rep.marker = "kept"
     sp = selective_predictor(rep, criterion="total", threshold=0.3)
     assert pickle.loads(pickle.dumps(sp)).representer_.marker == "kept"  # noqa: S301
+
+
+def test_sgr_selector_in_a_selective_predictor() -> None:
+    probs = member_probabilities(n=3000, seed=3)
+    labels = sample_labels(probs, seed=4)
+    sp = selective_predictor(
+        MembersRepresenter(), criterion="total", selector=selector(risk=0.1, delta=0.1, method="sgr")
+    ).calibrate(labels[:1500], probs[:1500])
+    result = sp.evaluate(labels[1500:], probs[1500:])
+    assert 0.0 < result["selected:coverage"] < 1.0
+    assert result["selected:risk"] <= 0.13

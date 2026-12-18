@@ -143,6 +143,19 @@ guarantee; on the error probability it is the classical reject option of
 :cite:t:`chowOptimumRecognition1970`. Both guarantees assume that calibration
 and new data come from the same distribution.
 
+The risk rule has a second method, selective classification with guaranteed
+risk (SGR) :cite:p:`geifmanSelectiveClassification2017`, which searches the
+thresholds by bisection. It gives the same kind of guarantee, needs more
+calibration data to certify the same threshold, and is there for results that
+should be comparable to work that uses it. Pass it as a ready selector:
+
+.. code-block:: python
+
+    from probly.selective_prediction import selector
+
+    selective_predictor(model, criterion="total",
+                        selector=selector(risk=0.05, delta=0.1, method="sgr"))
+
 The rules also exist on their own, for scores you already have:
 
 .. code-block:: python

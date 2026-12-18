@@ -543,7 +543,8 @@ def selective_predictor[**In](
 
     - ``coverage=0.9`` accepts about 90% of predictions. Needs calibration data without labels.
     - ``risk=0.05, delta=0.1`` keeps the error rate among accepted predictions at most 5% with probability 90%.
-      Needs labeled calibration data and a zero-one loss.
+      Needs labeled calibration data and a zero-one loss. For the SGR method pass
+      ``selector=selector(risk=0.05, delta=0.1, method="sgr")``.
     - ``threshold=0.1`` accepts where the uncertainty is at most 0.1. Needs no calibration and gives no
       guarantee.
 

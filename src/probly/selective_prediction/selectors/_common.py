@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, override
 import warnings
 
 from flextype import flexdispatch
@@ -13,6 +13,12 @@ from scipy.stats import binom
 
 if TYPE_CHECKING:
     from probly.lazy_types import NativeArray
+
+
+type RiskMethod = Literal["learn_then_test", "sgr"]
+"""How the risk rule searches for its threshold."""
+
+RISK_METHODS: tuple[RiskMethod, ...] = ("learn_then_test", "sgr")
 
 
 @flexdispatch
@@ -181,8 +187,12 @@ class RiskSelector(Selector):
     the draw of the calibration data, the error rate among accepted predictions is at most ``risk``. This holds
     for independent and identically distributed data and a zero-one loss. The coverage is not controlled.
 
-    The fit is Learn then Test with fixed-sequence testing from several starting points (Angelopoulos et al.,
-    2021). The candidate thresholds are the distinct calibration uncertainties. A candidate passes if the exact
+    Two methods fit the threshold. Both test candidate thresholds with an exact binomial test and split
+    ``delta`` over the tests that are not ordered in advance.
+
+    **Learn then Test** (``method="learn_then_test"``, the default) uses fixed-sequence testing from several
+    starting points (Angelopoulos et al., 2021). The candidate thresholds are the distinct calibration
+    uncertainties. A candidate passes if the exact
     binomial tail probability of its error count, conditional on its number of accepted instances, is small
     enough under a true risk of ``risk``. A test sequence walks the candidates upward from its starting point
     and stops at the first one that fails. A single sequence that starts at the most certain predictions is
@@ -191,15 +201,22 @@ class RiskSelector(Selector):
     is the smallest count that can pass without an error. ``delta`` is split evenly over the sequences, and the
     threshold is the largest candidate that passed in any of them.
 
-    The proof of Learn then Test assumes candidate thresholds fixed before the data is seen. Taking them from
-    the calibration uncertainties gives the tightest threshold; that the guarantee still holds for this choice
-    is checked by simulation in the test suite, not by the published proof.
+    **SGR** (``method="sgr"``) is selective classification with guaranteed risk (Geifman and El-Yaniv, 2017).
+    It runs a binary search over the calibration uncertainties with ``ceil(log2(n))`` tests, each at level
+    ``delta / ceil(log2(n))``. The search assumes that the error rate grows with the uncertainty; where it does
+    not, it can settle on a smaller threshold than necessary. It tests at a stricter level than Learn then
+    Test, so it usually accepts somewhat fewer predictions.
+
+    The proofs assume candidate thresholds fixed before the data is seen. Both methods take them from the
+    calibration uncertainties, which gives the tightest threshold; that the guarantee still holds for this
+    choice is checked by simulation in the test suite, not by the published proofs.
 
     If no candidate passes, calibration warns, the threshold is ``-inf`` and every prediction is rejected.
 
     Args:
         risk: Target error rate among accepted predictions, in ``(0, 1)``.
         delta: Probability with which the guarantee may fail, in ``(0, 1)``.
+        method: ``"learn_then_test"`` or ``"sgr"``.
 
     Attributes:
         min_accepted: A lower bound on the number of accepted calibration instances needed to certify the
@@ -209,9 +226,10 @@ class RiskSelector(Selector):
     takes_losses: ClassVar[bool] = True
     risk: float
     delta: float
+    method: RiskMethod
 
-    def __init__(self, risk: float, delta: float) -> None:
-        """Initialize the selector with its target risk and failure probability."""
+    def __init__(self, risk: float, delta: float, method: RiskMethod = "learn_then_test") -> None:
+        """Initialize the selector with its target risk, failure probability and method."""
         risk = float(risk)
         delta = float(delta)
         if not 0.0 < risk < 1.0:
@@ -220,13 +238,18 @@ class RiskSelector(Selector):
         if not 0.0 < delta < 1.0:
             msg = f"delta must be in (0, 1), got {delta}."
             raise ValueError(msg)
+        if method not in RISK_METHODS:
+            msg = f"method must be 'learn_then_test' or 'sgr', got {method!r}."
+            raise ValueError(msg)
         self.risk = risk
         self.delta = delta
+        self.method = method
         self.threshold = None
 
     @override
     def __repr__(self) -> str:
-        return f"selector(risk={self.risk}, delta={self.delta})"
+        method = "" if self.method == "learn_then_test" else f", method={self.method!r}"
+        return f"selector(risk={self.risk}, delta={self.delta}{method})"
 
     @property
     def min_accepted(self) -> int:
@@ -236,6 +259,50 @@ class RiskSelector(Selector):
     def _min_accepted(self, level: float) -> int:
         """The smallest number of error-free instances whose binomial test passes at this level."""
         return math.ceil(math.log(level) / math.log1p(-self.risk) - 1e-9)
+
+    def _fit_learn_then_test(self, accepted: np.ndarray, error_counts: np.ndarray, num_instances: int) -> int:
+        """Return how many of the ascending candidates are certified by multi-start fixed-sequence testing."""
+        # One test sequence starts at each accepted count n0, 2 n0, 4 n0, ...; delta is split over them.
+        max_sequences = max(1, int(math.log2(max(num_instances / self.min_accepted, 1.0))) + 1)
+        # Splitting delta moves the starting counts up; only budget for the sequences that still fit.
+        while (
+            max_sequences > 1
+            and self._min_accepted(self.delta / max_sequences) * 2 ** (max_sequences - 1) > num_instances
+        ):
+            max_sequences -= 1
+        level = self.delta / max_sequences
+        passes = binom.cdf(error_counts, accepted, self.risk) <= level
+        start_count = self._min_accepted(level)
+        num_passed = 0
+        for _ in range(max_sequences):
+            if start_count > num_instances:
+                break
+            # Fixed-sequence testing: walk the candidates upward and stop at the first one that fails.
+            position = int(np.searchsorted(accepted, start_count, side="left"))
+            while position < len(passes) and passes[position]:
+                position += 1
+                num_passed = max(num_passed, position)
+            start_count *= 2
+        return num_passed
+
+    def _fit_sgr(self, accepted: np.ndarray, error_counts: np.ndarray, num_instances: int) -> int:
+        """Return how many of the ascending candidates are certified by the binary search of SGR."""
+        steps = (num_instances - 1).bit_length()  # ceil(log2(n)), exact for every n
+        level = self.delta / max(steps, 1)
+        passes = binom.cdf(error_counts, accepted, self.risk) <= level
+        low, high = 0, len(passes) - 1
+        num_passed = 0
+        # Binary search over the candidates: move up after a pass and down after a failure.
+        for _ in range(max(steps, 1)):
+            if low > high:
+                break
+            middle = (low + high) // 2
+            if passes[middle]:
+                num_passed = middle + 1
+                low = middle + 1
+            else:
+                high = middle - 1
+        return num_passed
 
     @override
     def calibrate(self, uncertainty: object, losses: object = None) -> Self:
@@ -265,28 +332,8 @@ class RiskSelector(Selector):
         # Number of calibration instances at or below each candidate, and the errors among them.
         accepted = scores.shape[0] - last_index
         error_counts = np.cumsum(errors[order])[accepted - 1]
-        # One test sequence starts at each accepted count n0, 2 n0, 4 n0, ...; delta is split over them.
-        num_instances = scores.shape[0]
-        max_sequences = max(1, int(math.log2(max(num_instances / self.min_accepted, 1.0))) + 1)
-        # Splitting delta moves the starting counts up; only budget for the sequences that still fit.
-        while (
-            max_sequences > 1
-            and self._min_accepted(self.delta / max_sequences) * 2 ** (max_sequences - 1) > num_instances
-        ):
-            max_sequences -= 1
-        level = self.delta / max_sequences
-        passes = binom.cdf(error_counts, accepted, self.risk) <= level
-        start_count = self._min_accepted(level)
-        num_passed = 0
-        for _ in range(max_sequences):
-            if start_count > num_instances:
-                break
-            # Fixed-sequence testing: walk the candidates upward and stop at the first one that fails.
-            position = int(np.searchsorted(accepted, start_count, side="left"))
-            while position < len(passes) and passes[position]:
-                position += 1
-                num_passed = max(num_passed, position)
-            start_count *= 2
+        fit = self._fit_sgr if self.method == "sgr" else self._fit_learn_then_test
+        num_passed = fit(accepted, error_counts, scores.shape[0])
         if num_passed == 0:
             warnings.warn(
                 f"No threshold could be certified for risk={self.risk} and delta={self.delta} with "
@@ -307,6 +354,7 @@ def selector(
     coverage: float | None = None,
     risk: float | None = None,
     delta: float | None = None,
+    method: RiskMethod | None = None,
 ) -> Selector:
     """Build the rule by which a selective predictor accepts or rejects predictions.
 
@@ -326,6 +374,8 @@ def selector(
         coverage: Target fraction of accepted predictions, in ``(0, 1]``.
         risk: Target error rate among accepted predictions, in ``(0, 1)``. Needs ``delta``.
         delta: Probability with which the risk guarantee may fail, in ``(0, 1)``. Needs ``risk``.
+        method: How the risk rule searches for its threshold: ``"learn_then_test"`` (default) or ``"sgr"``.
+            Only with ``risk``.
 
     Returns:
         The selector.
@@ -346,8 +396,11 @@ def selector(
             f"got {', '.join(given) if given else 'none'}."
         )
         raise TypeError(msg)
+    if method is not None and risk is None:
+        msg = "method chooses how the risk rule is fitted, so it needs risk=... and delta=...."
+        raise TypeError(msg)
     if threshold is not None:
         return ThresholdSelector(threshold)
     if coverage is not None:
         return CoverageSelector(coverage)
-    return RiskSelector(cast("float", risk), cast("float", delta))
+    return RiskSelector(cast("float", risk), cast("float", delta), method or "learn_then_test")

@@ -192,12 +192,13 @@ def test_risk_selector_checks_inputs() -> None:
     assert rule.threshold is None
 
 
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
 @pytest.mark.parametrize(
     ("num_calibration", "risk", "delta", "slope", "decimals"),
     [(500, 0.1, 0.1, 0.3, None), (2000, 0.05, 0.1, 0.2, None), (300, 0.1, 0.2, 1.0, None), (500, 0.1, 0.1, 0.3, 1)],
 )
 def test_risk_selector_guarantee_holds_in_simulation(
-    num_calibration: int, risk: float, delta: float, slope: float, decimals: int | None
+    num_calibration: int, risk: float, delta: float, slope: float, decimals: int | None, method: str
 ) -> None:
     """The true selective risk exceeds the target in at most a fraction delta of calibration draws.
 
@@ -218,9 +219,53 @@ def test_risk_selector_guarantee_holds_in_simulation(
         for _ in range(num_trials):
             index = rng.integers(0, len(population), size=num_calibration)
             losses = (rng.random(num_calibration) < error_probability[index]).astype(float)
-            threshold = selector(risk=risk, delta=delta).calibrate(population[index], losses).threshold
+            threshold = selector(risk=risk, delta=delta, method=method).calibrate(population[index], losses).threshold
             accepted = population <= threshold
             if accepted.any() and error_probability[accepted].mean() > risk:
                 violations += 1
     # Three standard errors of slack on the nominal level.
     assert violations / num_trials <= delta + 3 * math.sqrt(delta * (1 - delta) / num_trials)
+
+
+def test_sgr_method_is_built_by_the_factory() -> None:
+    rule = selector(risk=0.05, delta=0.1, method="sgr")
+    assert rule.method == "sgr"
+    assert repr(rule) == "selector(risk=0.05, delta=0.1, method='sgr')"
+    assert selector(risk=0.05, delta=0.1).method == "learn_then_test"
+    assert repr(selector(risk=0.05, delta=0.1)) == "selector(risk=0.05, delta=0.1)"
+    with pytest.raises(ValueError, match="'learn_then_test' or 'sgr'"):
+        selector(risk=0.05, delta=0.1, method="other")
+    with pytest.raises(TypeError, match="needs risk"):
+        selector(coverage=0.9, method="sgr")
+
+
+def test_sgr_certifies_error_free_data_and_stops_before_errors() -> None:
+    scores = np.arange(1024.0)
+    rule = selector(risk=0.05, delta=0.1, method="sgr").calibrate(scores, np.zeros(1024))
+    # The binary search takes ceil(log2(n)) steps, so it can stop one candidate short of the last one.
+    assert rule.threshold >= 1022.0
+    losses = (scores >= 512).astype(float)
+    rule = selector(risk=0.05, delta=0.1, method="sgr").calibrate(scores, losses)
+    assert 500.0 <= rule.threshold < 560.0
+    assert losses[scores <= rule.threshold].mean() < 0.05
+
+
+def test_sgr_tests_at_level_delta_over_log_n() -> None:
+    """With 64 instances SGR runs 6 tests at level 0.1 / 6, which no 64 error-free instances can pass."""
+    assert 0.95**64 > 0.1 / 6
+    scores = np.arange(64.0)
+    with pytest.warns(UserWarning, match="No threshold could be certified"):
+        rejected = selector(risk=0.05, delta=0.1, method="sgr").calibrate(scores, np.zeros(64))
+    assert rejected.threshold == -math.inf
+    # Learn then Test runs a single sequence at the full level here and certifies everything.
+    assert selector(risk=0.05, delta=0.1).calibrate(scores, np.zeros(64)).threshold == 63.0
+
+
+def test_sgr_is_no_more_lenient_than_its_level_allows() -> None:
+    rng = np.random.default_rng(0)
+    scores = rng.random(800)
+    losses = (rng.random(800) < 0.4 * scores).astype(float)
+    sgr = selector(risk=0.1, delta=0.1, method="sgr").calibrate(scores, losses)
+    accepted = scores <= sgr.threshold
+    assert accepted.any()
+    assert losses[accepted].mean() < 0.1
