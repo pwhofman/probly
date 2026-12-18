@@ -23,3 +23,13 @@ def test_torch_selector_calibrates_on_tensors_with_gradients() -> None:
     losses = torch.zeros(100)
     rule = selector(risk=0.05, delta=0.1).calibrate(scores, losses)
     assert rule.threshold == pytest.approx(1.0)
+
+
+def test_torch_selector_takes_tensor_likes_from_the_registered_backend() -> None:
+    from probly.selective_prediction.selectors._common import _as_array, _to_numpy_scores  # noqa: PLC0415
+
+    scores = torch.tensor([0.25, 0.5], dtype=torch.float32, requires_grad=True)
+    assert _as_array(scores) is scores
+    copied = _to_numpy_scores(scores)
+    assert copied.dtype == "float64"
+    assert copied.tolist() == [0.25, 0.5]

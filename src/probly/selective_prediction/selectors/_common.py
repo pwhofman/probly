@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, overload, override
 import warnings
 
 from flextype import flexdispatch
 import numpy as np
 from scipy.stats import binom
+
+from probly.lazy_types import JAX_VALUE, TORCH_VALUE
 
 if TYPE_CHECKING:
     from probly.lazy_types import NativeArray
@@ -22,28 +24,34 @@ RISK_METHODS: tuple[RiskMethod, ...] = ("learn_then_test", "sgr")
 
 
 @flexdispatch
-def to_numpy_scores(values: object) -> np.ndarray:
-    """Copy per-instance values of any backend into a float64 NumPy array."""
+def _to_numpy_scores(values: object) -> np.ndarray:
+    """Copy per-instance values of any backend, a list or a pandas series into a float64 NumPy array."""
     return np.asarray(values, dtype=np.float64)
 
 
-def _check_per_instance[A](values: A, name: str) -> A:
-    """Check that an array holds one value per instance."""
-    ndim = getattr(values, "ndim", None)
-    if ndim is None:
-        msg = f"{name} must be an array with one value per instance, got {type(values).__name__}."
-        raise TypeError(msg)
-    if ndim != 1:
-        msg = (
-            f"{name} must be one-dimensional with one value per instance, got shape {tuple(cast('Any', values).shape)}."
-        )
-        raise ValueError(msg)
+@flexdispatch
+def _as_array(values: object) -> Any:  # noqa: ANN401
+    """Turn values that are not an array of a backend, such as a list or a pandas series, into a NumPy array."""
+    return np.asarray(values)
+
+
+@_as_array.register((np.ndarray, *TORCH_VALUE, *JAX_VALUE))
+def _(values: object) -> object:
     return values
+
+
+def _check_per_instance(values: object, name: str) -> Any:  # noqa: ANN401
+    """Check that the values hold one value per instance and return them as an array."""
+    array = _as_array(values)
+    if array.ndim != 1:
+        msg = f"{name} must be one-dimensional with one value per instance, got shape {tuple(array.shape)}."
+        raise ValueError(msg)
+    return array
 
 
 def _calibration_scores(values: object, name: str) -> np.ndarray:
     """Copy calibration values to float64 NumPy and check that they are usable."""
-    scores = to_numpy_scores(_check_per_instance(values, name))
+    scores = _to_numpy_scores(_check_per_instance(values, name))
     if scores.shape[0] == 0:
         msg = f"{name} must contain at least one calibration instance."
         raise ValueError(msg)
@@ -81,7 +89,8 @@ class Selector(ABC):
         """Fit the threshold on calibration data.
 
         Args:
-            uncertainty: The uncertainty of each calibration instance, of shape ``(n,)``, without NaN.
+            uncertainty: The uncertainty of each calibration instance, of shape ``(n,)``, without NaN: an array
+                of any backend, a list or a pandas series.
             losses: The loss of each calibration prediction, of shape ``(n,)``. Only used by selectors with
                 :attr:`takes_losses`.
 
@@ -89,23 +98,30 @@ class Selector(ABC):
             The selector itself.
         """
 
-    def select[A: NativeArray](self, uncertainty: A) -> A:
+    @overload
+    def select[A: NativeArray](self, uncertainty: A) -> A: ...
+
+    @overload
+    def select(self, uncertainty: object) -> np.ndarray: ...
+
+    def select(self, uncertainty: object) -> Any:
         """Decide which predictions are accepted.
 
         Args:
-            uncertainty: The uncertainty of each instance, of shape ``(n,)``.
+            uncertainty: The uncertainty of each instance, of shape ``(n,)``: an array of any backend, a list
+                or a pandas series.
 
         Returns:
-            A boolean mask of the type and shape of ``uncertainty``, ``True`` where the prediction is accepted.
+            A boolean mask of the shape of ``uncertainty``, ``True`` where the prediction is accepted. It is an
+            array of the backend of ``uncertainty``, and a NumPy array for a list or a pandas series.
 
         Raises:
-            TypeError: If ``uncertainty`` is not an array.
             ValueError: If ``uncertainty`` is not one-dimensional or the selector is not calibrated.
         """
         if self.threshold is None:
             msg = f"{self!r} is not calibrated. Call calibrate() first."
             raise ValueError(msg)
-        return cast("Any", _check_per_instance(uncertainty, "uncertainty")) <= self.threshold
+        return _check_per_instance(uncertainty, "uncertainty") <= self.threshold
 
 
 class ThresholdSelector(Selector):
@@ -113,7 +129,7 @@ class ThresholdSelector(Selector):
 
     The threshold is on the scale of the criterion and gives no statistical guarantee. On a classifier's own
     error probability, the total uncertainty under the zero-one loss, it is the cost of abstaining relative to
-    an error (Chow, 1970).
+    an error :cite:`chowOptimumRecognition1970`.
 
     Args:
         threshold: The largest uncertainty at which a prediction is accepted.
@@ -169,14 +185,30 @@ class CoverageSelector(Selector):
     def calibrate(self, uncertainty: object, losses: object = None) -> Self:
         """Fit the threshold on the uncertainty of calibration instances; ``losses`` is ignored.
 
-        With too few calibration instances for the target, fewer than ``coverage / (1 - coverage)``, the
-        threshold is infinite and every prediction is accepted.
+        With too few calibration instances for the target, fewer than ``coverage / (1 - coverage)``, calibration
+        warns, the threshold is infinite and every prediction is accepted.
         """
         scores = _calibration_scores(uncertainty, "uncertainty")
         n = scores.shape[0]
-        # The tolerance keeps float error in (n + 1) * coverage from raising the rank.
+        # The rank is not taken from probly.utils.quantile.calculate_quantile: that clamps the rank to n where the
+        # threshold has to be infinite, and it rounds the rank in floats, which raises it by one for some n and
+        # coverage, for example n=9 and coverage=0.3. The tolerance here keeps float error from raising the rank.
         rank = math.ceil((n + 1) * self.coverage - 1e-9)
-        self.threshold = math.inf if rank > n else float(np.partition(scores, rank - 1)[rank - 1])
+        if rank > n:
+            needed = (
+                f"at least {math.ceil(self.coverage / (1.0 - self.coverage) - 1e-9)} are needed"
+                if self.coverage < 1.0
+                else "no finite number is enough"
+            )
+            warnings.warn(
+                f"There are too few calibration instances for coverage={self.coverage}: got {n}, and {needed}. "
+                "Every prediction will be accepted. Use more calibration data or a smaller coverage.",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.threshold = math.inf
+        else:
+            self.threshold = float(np.partition(scores, rank - 1)[rank - 1])
         return self
 
 
@@ -191,7 +223,7 @@ class RiskSelector(Selector):
     ``delta`` over the tests that are not ordered in advance.
 
     **Learn then Test** (``method="learn_then_test"``, the default) uses fixed-sequence testing from several
-    starting points (Angelopoulos et al., 2021). The candidate thresholds are the distinct calibration
+    starting points :cite:`angelopoulosLearnThenTest2021`. The candidate thresholds are the distinct calibration
     uncertainties. A candidate passes if the exact
     binomial tail probability of its error count, conditional on its number of accepted instances, is small
     enough under a true risk of ``risk``. A test sequence walks the candidates upward from its starting point
@@ -201,11 +233,11 @@ class RiskSelector(Selector):
     is the smallest count that can pass without an error. ``delta`` is split evenly over the sequences, and the
     threshold is the largest candidate that passed in any of them.
 
-    **SGR** (``method="sgr"``) is selective classification with guaranteed risk (Geifman and El-Yaniv, 2017).
-    It runs a binary search over the calibration uncertainties with ``ceil(log2(n))`` tests, each at level
-    ``delta / ceil(log2(n))``. The search assumes that the error rate grows with the uncertainty; where it does
-    not, it can settle on a smaller threshold than necessary. It tests at a stricter level than Learn then
-    Test, so it usually accepts somewhat fewer predictions.
+    **SGR** (``method="sgr"``) is selective classification with guaranteed risk
+    :cite:`geifmanSelectiveClassification2017`. It runs a binary search over the calibration uncertainties with
+    ``ceil(log2(n))`` tests, each at level ``delta / ceil(log2(n))``. The search assumes that the error rate
+    grows with the uncertainty; where it does not, it can settle on a smaller threshold than necessary. It tests
+    at a stricter level than Learn then Test, so it usually accepts somewhat fewer predictions.
 
     The proofs assume candidate thresholds fixed before the data is seen. Both methods take them from the
     calibration uncertainties, which gives the tightest threshold; that the guarantee still holds for this

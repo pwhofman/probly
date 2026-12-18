@@ -127,7 +127,7 @@ class CategoricalDistributionPredictor[**In, Out: CategoricalDistribution](Distr
             predict_proba_method is not None
             and callable(predict_proba_method)
             and not hasattr(instance, "predict_representation")
-            and not isinstance(instance, LogitDistributionPredictor)
+            and not isinstance(instance, LogitDistributionPredictor | IterablePredictor)
         ):
             return True
         return NotImplemented

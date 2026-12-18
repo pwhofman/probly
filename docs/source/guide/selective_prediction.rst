@@ -19,15 +19,18 @@ in one line.
     sp.calibrate(y_calib, x_calib)
 
     out = sp.predict(x_new)
-    out.decision      # the prediction of every instance
+    out.prediction    # the predicted label or value of every instance
     out.uncertainty   # how uncertain each prediction is
     out.accepted      # False where the model abstains
 
-Four ingredients
-================
+    answers = out.prediction[out.accepted]
+    to_a_person = x_new[~out.accepted]
 
-A selective predictor combines four choices. Two of them have no default,
-because they decide what the predictor does.
+Three ingredients
+=================
+
+A selective predictor combines three choices. The criterion and the rule have
+no default, because they decide what the predictor does.
 
 .. list-table::
     :header-rows: 1
@@ -43,12 +46,13 @@ because they decide what the predictor does.
     * - Criterion
       - The uncertainty score to select on.
       - **none, required**
-    * - Decider
-      - How the prediction is read off the representation.
-      - the mean prediction
     * - Rule
       - How scores become accept or abstain.
       - **none, required**
+
+The prediction itself is the mean prediction of the model: the most probable
+class of the mean class distribution, or the mean value for regression.
+``decider=`` and ``loss=`` change this for special cases.
 
 Method
 ------
@@ -97,8 +101,9 @@ As a rule of thumb, select on **total** uncertainty to avoid mistakes, and on
 with a single predictive distribution, such as a plain softmax classifier, has
 no epistemic part; asking for it raises an error that lists what is available.
 
-The criterion can also be any measure of :mod:`probly.quantification`, or
-your own function of the representation:
+The names are defined for the built-in losses only. With a loss of your own,
+or for any other score, pass the criterion as a function of the
+representation, such as a measure of :mod:`probly.quantification`:
 
 .. code-block:: python
 
@@ -131,30 +136,40 @@ Rule
 
 The coverage rule takes a quantile of the calibration scores with the
 finite-sample correction of split conformal prediction, so the expected
-coverage on new data is at least the target. The risk rule bounds the error
-rate by testing thresholds with exact binomial tests
-:cite:p:`angelopoulosLearnThenTest2021`, in the spirit of selective
-classification with guaranteed risk
-:cite:p:`geifmanSelectiveClassification2017`. It takes its candidate
-thresholds from the calibration scores, which the published proof does not
-cover; that the guarantee holds for this choice is checked by simulation in
-the test suite. A fixed threshold gives no
+coverage on new data is at least the target. A fixed threshold gives no
 guarantee; on the error probability it is the classical reject option of
 :cite:t:`chowOptimumRecognition1970`. Both guarantees assume that calibration
 and new data come from the same distribution.
 
-The risk rule has a second method, selective classification with guaranteed
-risk (SGR) :cite:p:`geifmanSelectiveClassification2017`, which searches the
-thresholds by bisection. It gives the same kind of guarantee, needs more
-calibration data to certify the same threshold, and is there for results that
-should be comparable to work that uses it. Pass it as a ready selector:
+The risk rule has two methods, chosen with ``method=``:
+
+.. list-table::
+    :header-rows: 1
+    :widths: 30 70
+
+    * - Method
+      - What it does
+    * - ``"learn_then_test"`` (default)
+      - Walks the thresholds from strict to lenient and stops at the first
+        one that fails an exact binomial test
+        :cite:p:`angelopoulosLearnThenTest2021`. It runs few tests, so each
+        test keeps most of ``delta`` and little calibration data is enough.
+    * - ``"sgr"``
+      - Selective classification with guaranteed risk
+        :cite:p:`geifmanSelectiveClassification2017`, the method most papers
+        cite. It searches the thresholds by bisection and splits ``delta``
+        over all steps of the search.
 
 .. code-block:: python
 
-    from probly.selective_prediction import selector
+    selective_predictor(model, criterion="total", risk=0.05, delta=0.1, method="sgr")
 
-    selective_predictor(model, criterion="total",
-                        selector=selector(risk=0.05, delta=0.1, method="sgr"))
+Both give the same guarantee. With a few hundred to a thousand calibration
+points Learn then Test answers more inputs; from a few thousand points on the
+two agree. Use SGR when results should be comparable to work that uses it.
+Learn then Test takes its candidate thresholds from the calibration scores,
+which the published proof does not cover; that the guarantee holds for this
+choice is checked by simulation in the test suite.
 
 The rules also exist on their own, for scores you already have:
 
@@ -174,16 +189,33 @@ criterion is at ranking mistakes, and what the fitted rule achieves:
 .. code-block:: python
 
     sp.evaluate(y_test, x_test)
-    # {'aurc': 0.02, 'augrc': 0.015, 'risk@1': 0.08, ...,
-    #  'selected:coverage': 0.838, 'selected:risk': 0.041}
+    # {'aurc': 0.02, 'augrc': 0.015, 'risk': 0.08, 'coverage': 0.838, 'selective_risk': 0.041}
 
 ``aurc`` is the area under the risk-coverage curve
 :cite:p:`geifmanBiasReduced2019` and ``augrc`` the area under the
 generalized risk-coverage curve :cite:p:`traubOvercomingCommonFlaws2024`; lower
-is better for both. ``risk@0.8`` and ``coverage@0.05`` give single operating
-points. The same metrics are available for arrays of scores and losses in
+is better for both. ``risk`` is the loss on all inputs, ``coverage`` the
+fraction the fitted rule answers and ``selective_risk`` the loss on those.
+``metrics=["risk@0.8", "coverage@0.05"]`` adds single operating points. To
+evaluate a prediction you already have without running the model again, pass
+it as ``sp.evaluate(y_test, prediction=out)``.
+
+The same metrics are available for arrays of scores and losses in
 :func:`~probly.evaluation.selective_prediction.evaluate_selective_prediction`,
-and the exact curve in :mod:`probly.metrics.selective_prediction`.
+the exact curve as :func:`~probly.metrics.risk_coverage_curve`, and a plot of
+it as :func:`~probly.plot.plot_risk_coverage_curve`.
+
+Large data
+==========
+
+``predict``, ``calibrate`` and ``evaluate`` take ``batch_size``. The model
+then runs on one batch at a time and only the predictions and the scores are
+kept, not the samples of the model:
+
+.. code-block:: python
+
+    sp.calibrate(y_calib, x_calib, batch_size=256)
+    out = sp.predict(x_new, batch_size=256)
 
 scikit-learn
 ============
@@ -200,10 +232,19 @@ and is not refitted.
     forest = RandomForestClassifier(min_samples_leaf=3).fit(X_train, y_train)
     sp = selective_predictor(forest, criterion="epistemic", coverage=0.9).fit(X_calib)
 
-Random forests, extra trees and bagging ensembles are read tree by tree, so
-they have an aleatoric and an epistemic part. Fully grown trees have pure
+Random forests, extra trees and bagging ensembles are ensembles in ``probly``
+and are read member by member, so they have an aleatoric and an epistemic part. Fully grown trees have pure
 leaves and therefore no aleatoric part; ``min_samples_leaf`` above one changes
 that.
+
+PyTorch
+=======
+
+For a ``torch.nn.Module`` the selective predictor is a module itself,
+:class:`~probly.selective_prediction.torch.TorchSelectivePredictor`. It
+follows ``.to(device)`` and ``.eval()``, predicts without gradients, and keeps
+the fitted threshold in its ``state_dict``, so a calibrated predictor is saved
+and loaded like any other module.
 
 Regression
 ==========

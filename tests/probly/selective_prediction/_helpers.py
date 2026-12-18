@@ -39,6 +39,19 @@ class SingleRepresenter(Representer[Any, Any, Any, Any]):
         return NumpyProbabilityCategoricalDistribution(x)
 
 
+class KeywordRepresenter(Representer[Any, Any, Any, Any]):
+    """Representer with keyword inputs: per-instance ``weights`` and a ``mode`` that is not an array."""
+
+    def __init__(self) -> None:
+        super().__init__(_identity)
+        self.seen: list[tuple[int, int, str]] = []
+
+    def represent(self, x: np.ndarray, *, weights: np.ndarray, mode: str) -> NumpyProbabilityCategoricalDistribution:
+        self.seen.append((len(x), len(weights), mode))
+        probs = x * weights[:, None]
+        return NumpyProbabilityCategoricalDistribution(probs / probs.sum(-1, keepdims=True))
+
+
 def member_probabilities(n: int = 200, members: int = 5, classes: int = 3, seed: int = 0) -> np.ndarray:
     """Random member probabilities with instance-dependent sharpness and disagreement."""
     rng = np.random.default_rng(seed)

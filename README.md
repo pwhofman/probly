@@ -69,14 +69,14 @@ train(model)  # train model as usual
 sp = selective_predictor(model, criterion="total", coverage=0.8, num_samples=50)
 sp.calibrate(y_calib, x_calib)  # fit the threshold on held-out data
 
-out = sp.predict(x_new)  # out.decision, out.uncertainty, out.accepted
+out = sp.predict(x_new)  # out.prediction, out.uncertainty, out.accepted
 print(sp.evaluate(y_test, x_test))
 ```
 
 Output:
 
 ```text
-{'aurc': 0.02, 'augrc': 0.015, 'risk@1': 0.08, 'risk@1:coverage': 1.0, 'selected:coverage': 0.838, 'selected:risk': 0.041}
+{'aurc': 0.02, 'augrc': 0.015, 'risk': 0.08, 'coverage': 0.838, 'selective_risk': 0.041}
 ```
 
 The model answers 84% of the test inputs and is wrong on 4.1% of those, instead of 8% on all of them.

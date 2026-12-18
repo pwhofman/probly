@@ -7,32 +7,45 @@ criterion and accepts or rejects it with a rule that is fixed or fitted on calib
 
 from __future__ import annotations
 
-from probly.lazy_types import SKLEARN_MODULE, TORCH_TENSOR
+from probly.lazy_types import JAX_VALUE, SKLEARN_MODULE, TORCH_MODULE, TORCH_VALUE
 
 from . import selectors as selectors
-from ._common import Criterion, SelectivePrediction, SelectivePredictor, inference_context, selective_predictor
+from ._common import (
+    SelectivePrediction,
+    SelectivePredictor,
+    _concatenate,
+    _to_numpy,
+    selective_predictor,
+    selective_predictor_generator,
+)
 from .selectors import CoverageSelector, RiskSelector, Selector, ThresholdSelector, selector
 
 
-@selective_predictor.delayed_register(SKLEARN_MODULE)
+@selective_predictor_generator.delayed_register(SKLEARN_MODULE)
 def _(_: type) -> None:
     from . import sklearn as sklearn  # noqa: PLC0415
 
 
-@inference_context.delayed_register(TORCH_TENSOR)
+@selective_predictor_generator.delayed_register(TORCH_MODULE)
+@_concatenate.delayed_register(TORCH_VALUE)
+@_to_numpy.delayed_register(TORCH_VALUE)
 def _(_: type) -> None:
     from . import torch as torch  # noqa: PLC0415
 
 
+@_concatenate.delayed_register(JAX_VALUE)
+def _(_: type) -> None:
+    from . import jax as jax  # noqa: PLC0415
+
+
 __all__ = [
     "CoverageSelector",
-    "Criterion",
     "RiskSelector",
     "SelectivePrediction",
     "SelectivePredictor",
     "Selector",
     "ThresholdSelector",
-    "inference_context",
     "selective_predictor",
     "selector",
+    "selectors",
 ]

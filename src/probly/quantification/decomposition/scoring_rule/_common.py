@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, override
 
-from flextype import flexdispatch
+from flextype import flexdispatch, switchdispatch
 
 from probly.metrics import (
     brier_loss_per_instance,
@@ -15,16 +15,19 @@ from probly.metrics import (
     zero_one_loss_per_instance,
 )
 from probly.quantification.decomposition.decomposition import AdditiveDecomposition, ConstantTotalDecomposition
-from probly.quantification.decomposition.variance import SecondOrderVarianceDecomposition
+from probly.quantification.decomposition.variance import (
+    PointSampleVarianceDecomposition,
+    SecondOrderVarianceDecomposition,
+)
 from probly.quantification.decomposition.zero_one import SecondOrderZeroOneDecomposition
-from probly.quantification.measure.distribution._common import (
-    _generalized_entropy,
+from probly.quantification.measure.distribution import (
     expected_generalized_entropy,
     expected_max_probability_complement,
     generalized_entropy_of_expected,
     max_probability_complement_of_expected,
 )
 from probly.representation.distribution import (
+    BernoulliDistributionSample,
     CategoricalDistribution,
     CategoricalDistributionSample,
     DirichletDistribution,
@@ -32,7 +35,7 @@ from probly.representation.distribution import (
     GaussianDistribution,
     GaussianDistributionSample,
 )
-from probly.representation.sample import Sample
+from probly.representation.sample import Sample, create_sample
 
 if TYPE_CHECKING:
     from probly.metrics import ScoringRule
@@ -45,7 +48,11 @@ CATEGORICAL_SCORING_RULES: tuple[ScoringRule, ...] = (
     brier_loss_per_instance,
     spherical_loss_per_instance,
 )
-"""The scoring rules of :mod:`probly.metrics` that induce a decomposition of categorical representations."""
+"""The scoring rules of :mod:`probly.metrics` for categorical representations.
+
+A sample of categorical distributions can also be decomposed under a scoring rule of your own, see
+:class:`SecondOrderScoringRuleDecomposition`.
+"""
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, repr=False)
@@ -136,19 +143,24 @@ def scoring_rule_decomposition(representation: object, loss: ScoringRule) -> Dec
     Supported combinations:
 
     - A sample of categorical distributions with :func:`~probly.metrics.zero_one_loss_per_instance`
-      (:class:`~probly.quantification.SecondOrderZeroOneDecomposition`), or with the log, Brier or spherical loss
-      (:class:`~probly.quantification.SecondOrderScoringRuleDecomposition`).
-    - A single categorical distribution with one of these four rules: the expected loss of the distribution
-      under itself, as total uncertainty only.
+      (:class:`~probly.quantification.SecondOrderZeroOneDecomposition`), or with any other per-instance scoring
+      rule: the log, Brier or spherical loss, or a rule of your own
+      (:class:`~probly.quantification.SecondOrderScoringRuleDecomposition`). A sample of Bernoulli distributions
+      is decomposed as a sample of two-class categorical distributions.
+    - A single categorical distribution with the zero-one, log, Brier or spherical loss: the expected loss of the
+      distribution under itself, as total uncertainty only.
     - A Dirichlet distribution with the zero-one loss (:class:`DirichletZeroOneDecomposition`).
-    - A sample of Gaussian distributions or of point predictions with
-      :func:`~probly.metrics.squared_error_per_instance`
+    - A sample of Gaussian distributions with :func:`~probly.metrics.squared_error_per_instance`
       (:class:`~probly.quantification.SecondOrderVarianceDecomposition`).
+    - A sample of point predictions with the squared error: the variance across the members, as epistemic and
+      total uncertainty, without an aleatoric part
+      (:class:`~probly.quantification.PointSampleVarianceDecomposition`).
     - A single Gaussian distribution with the squared error: its variance, as total uncertainty only.
 
     Args:
         representation: The representation to decompose.
-        loss: The task loss, one of the per-instance losses of :mod:`probly.metrics` named above.
+        loss: The task loss, a per-instance loss ``(y_prob, y_true) -> losses`` such as those of
+            :mod:`probly.metrics` named above.
 
     Returns:
         The decomposition of the representation.
@@ -159,43 +171,116 @@ def scoring_rule_decomposition(representation: object, loss: ScoringRule) -> Dec
     raise _unsupported(representation, loss)
 
 
-@scoring_rule_decomposition.register(Sample)
-def _sample_decomposition(representation: Sample, loss: ScoringRule) -> Decomposition:
-    # One registration for every kind of sample: the sample protocols overlap with the concrete sample classes, so
-    # registering them separately makes the dispatch ambiguous.
-    if isinstance(representation, CategoricalDistributionSample):
-        if loss is zero_one_loss_per_instance:
-            # Unlike total minus aleatoric, its epistemic part is exactly zero where all members agree.
-            return SecondOrderZeroOneDecomposition(representation)
-        if any(loss is rule for rule in CATEGORICAL_SCORING_RULES):
-            return SecondOrderScoringRuleDecomposition(representation, loss)
+# For each kind of representation, the decomposition is chosen by the loss.
+
+
+@switchdispatch
+def _categorical_sample_decomposition(
+    loss: ScoringRule, representation: CategoricalDistributionSample
+) -> Decomposition:
+    # Any rule without a decomposition of its own is taken as a scoring rule for probabilities.
+    if not callable(loss):
         raise _unsupported(representation, loss)
-    if loss is squared_error_per_instance and (
-        isinstance(representation, GaussianDistributionSample) or not isinstance(representation, DistributionSample)
-    ):
-        return SecondOrderVarianceDecomposition(representation)
+    return SecondOrderScoringRuleDecomposition(representation, loss)
+
+
+@_categorical_sample_decomposition.register(zero_one_loss_per_instance)
+def _(_loss: ScoringRule, representation: CategoricalDistributionSample) -> Decomposition:
+    # Unlike total minus aleatoric, its epistemic part is exactly zero where all members agree.
+    return SecondOrderZeroOneDecomposition(representation)
+
+
+@_categorical_sample_decomposition.register(squared_error_per_instance)
+def _(loss: ScoringRule, representation: CategoricalDistributionSample) -> Decomposition:
+    # The squared error compares point predictions; as a rule for probabilities its entropy would be zero.
     raise _unsupported(representation, loss)
 
 
-@scoring_rule_decomposition.register(CategoricalDistribution)
-def _categorical_decomposition(representation: CategoricalDistribution, loss: ScoringRule) -> Decomposition:
-    if not any(loss is rule for rule in CATEGORICAL_SCORING_RULES):
-        raise _unsupported(representation, loss)
+@switchdispatch
+def _categorical_decomposition(loss: ScoringRule, representation: CategoricalDistribution) -> Decomposition:
+    raise _unsupported(representation, loss)
+
+
+@_categorical_decomposition.multi_register(CATEGORICAL_SCORING_RULES)
+def _(loss: ScoringRule, representation: CategoricalDistribution) -> Decomposition:
     probabilities = cast("Any", representation.probabilities)
-    # A NaN probability must give a NaN uncertainty, so that a selector rejects the instance.
-    total = _generalized_entropy(loss, probabilities) + 0.0 * probabilities.sum(-1)
+    # The expected loss of the distribution under itself. A NaN probability must give a NaN uncertainty, which
+    # the zero-one loss alone would not, so that a selector rejects the instance.
+    total = loss(probabilities, probabilities) + 0.0 * probabilities.sum(-1)
     return ConstantTotalDecomposition(total)
 
 
-@scoring_rule_decomposition.register(DirichletDistribution)
-def _dirichlet_decomposition(representation: DirichletDistribution, loss: ScoringRule) -> Decomposition:
-    if loss is not zero_one_loss_per_instance:
-        raise _unsupported(representation, loss)
+@switchdispatch
+def _dirichlet_decomposition(loss: ScoringRule, representation: DirichletDistribution) -> Decomposition:
+    raise _unsupported(representation, loss)
+
+
+@_dirichlet_decomposition.register(zero_one_loss_per_instance)
+def _(_loss: ScoringRule, representation: DirichletDistribution) -> Decomposition:
     return DirichletZeroOneDecomposition(representation)
 
 
-@scoring_rule_decomposition.register(GaussianDistribution)
-def _gaussian_decomposition(representation: GaussianDistribution, loss: ScoringRule) -> Decomposition:
-    if loss is not squared_error_per_instance:
-        raise _unsupported(representation, loss)
+@switchdispatch
+def _gaussian_decomposition(loss: ScoringRule, representation: GaussianDistribution) -> Decomposition:
+    raise _unsupported(representation, loss)
+
+
+@_gaussian_decomposition.register(squared_error_per_instance)
+def _(_loss: ScoringRule, representation: GaussianDistribution) -> Decomposition:
     return ConstantTotalDecomposition(representation.var)
+
+
+@switchdispatch
+def _gaussian_sample_decomposition(loss: ScoringRule, representation: GaussianDistributionSample) -> Decomposition:
+    raise _unsupported(representation, loss)
+
+
+@_gaussian_sample_decomposition.register(squared_error_per_instance)
+def _(_loss: ScoringRule, representation: GaussianDistributionSample) -> Decomposition:
+    return SecondOrderVarianceDecomposition(representation)
+
+
+@switchdispatch
+def _point_sample_decomposition(loss: ScoringRule, representation: Sample) -> Decomposition:
+    raise _unsupported(representation, loss)
+
+
+@_point_sample_decomposition.register(squared_error_per_instance)
+def _(_loss: ScoringRule, representation: Sample) -> Decomposition:
+    # Point predictions have no aleatoric part: their variance across the members is epistemic.
+    return PointSampleVarianceDecomposition(cast("Any", representation))
+
+
+# The kind of representation is chosen by its type.
+
+
+@scoring_rule_decomposition.register(Sample)
+def _(representation: Sample, loss: ScoringRule) -> Decomposition:
+    # One registration for every kind of sample: the sample protocols overlap with the concrete sample classes, so
+    # registering them separately makes the dispatch ambiguous.
+    if isinstance(representation, BernoulliDistributionSample):
+        # Bernoulli members hold the probability of class 1 only; the rules need both class probabilities.
+        members = list(cast("Any", representation.samples).to_categorical())
+        representation = create_sample(members, weights=representation.weights)
+    if isinstance(representation, CategoricalDistributionSample):
+        return _categorical_sample_decomposition(loss, representation)
+    if isinstance(representation, GaussianDistributionSample):
+        return _gaussian_sample_decomposition(loss, representation)
+    if isinstance(representation, DistributionSample):
+        raise _unsupported(representation, loss)
+    return _point_sample_decomposition(loss, representation)
+
+
+@scoring_rule_decomposition.register(CategoricalDistribution)
+def _(representation: CategoricalDistribution, loss: ScoringRule) -> Decomposition:
+    return _categorical_decomposition(loss, representation)
+
+
+@scoring_rule_decomposition.register(DirichletDistribution)
+def _(representation: DirichletDistribution, loss: ScoringRule) -> Decomposition:
+    return _dirichlet_decomposition(loss, representation)
+
+
+@scoring_rule_decomposition.register(GaussianDistribution)
+def _(representation: GaussianDistribution, loss: ScoringRule) -> Decomposition:
+    return _gaussian_decomposition(loss, representation)

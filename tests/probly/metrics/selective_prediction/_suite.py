@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from probly.metrics.selective_prediction import (
+from probly.metrics import (
     augrc,
     aurc,
     coverage_at_risk,
@@ -127,6 +127,21 @@ def run_invalid_shapes(array: ArrayFn) -> None:
         aurc(array(np.zeros(0)), array(np.zeros(0)))
 
 
+def run_nan_criterion_counts_as_most_uncertain(array: ArrayFn) -> None:
+    criterion = array([0.2, np.nan, 0.1, np.nan, np.inf])
+    losses = array([0.0, 1.0, 1.0, 0.0, 1.0])
+    coverage, risk, thresholds = risk_coverage_curve(criterion, losses)
+    np.testing.assert_allclose(np.asarray(coverage), [0.2, 0.4, 0.6, 1.0, 1.0])
+    np.testing.assert_allclose(np.asarray(risk), [1.0, 0.5, 2 / 3, 0.6, 0.6], atol=1e-6)
+    np.testing.assert_array_equal(np.isnan(np.asarray(thresholds)), [False, False, False, True, True])
+    # The two NaN are one run of ties after infinity: the expected summed losses are 1, 1, 2, 2.5, 3.
+    assert float(aurc(criterion, losses)) == pytest.approx((1 + 1 / 2 + 2 / 3 + 2.5 / 4 + 3 / 5) / 5, abs=1e-6)
+    assert float(augrc(criterion, losses)) == pytest.approx((1 + 1 + 2 + 2.5 + 3 - 1.5) / 25, abs=1e-6)
+    assert risk_at_coverage(criterion, losses, 0.7) == (pytest.approx(0.6), pytest.approx(1.0))
+    all_nan = array([np.nan, np.nan])
+    assert float(aurc(all_nan, array([0.0, 1.0]))) == pytest.approx(0.5)
+
+
 ALL_CHECKS = [
     run_curve_without_ties,
     run_curve_with_ties,
@@ -137,4 +152,5 @@ ALL_CHECKS = [
     run_working_points,
     run_integer_losses,
     run_invalid_shapes,
+    run_nan_criterion_counts_as_most_uncertain,
 ]

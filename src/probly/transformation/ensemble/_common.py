@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from flextype import RegistryMeta, flexdispatch
 
@@ -16,6 +16,7 @@ from probly.predictor import (
     predict_raw,
 )
 from probly.representation.distribution import CategoricalDistribution, DirichletDistribution
+from probly.representation.sample import create_sample
 from probly.transformation.transformation import predictor_transformation
 
 
@@ -101,5 +102,16 @@ def ensemble[**In, Out](
 
 @predict_raw.register(EnsemblePredictor)
 def predict_list[**In, Out](predictor: EnsemblePredictor[In, Out], *args: In.args, **kwargs: In.kwargs) -> list[Out]:
-    """Predict for a list of predictors."""
-    return [predict(p, *args, **kwargs) for p in predictor]
+    """Predict for a list of predictors.
+
+    A member that is an ensemble itself, such as a random forest, counts as one member and contributes the mean
+    of its own members.
+    """
+    return [_member_prediction(p, *args, **kwargs) for p in predictor]
+
+
+def _member_prediction(member: Any, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+    prediction = predict(member, *args, **kwargs)
+    if isinstance(member, EnsemblePredictor):
+        return create_sample(prediction, sample_axis=0).sample_mean()
+    return prediction

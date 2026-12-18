@@ -55,6 +55,7 @@ from probly.metrics import (
 )
 from probly.metrics._common import (
     CREDAL_COVERAGE_EPSILON,
+    RiskCoverageStatistics,
     _asarray_like,
     _expected_loss,
     _floating,
@@ -64,6 +65,7 @@ from probly.metrics._common import (
     _probabilities,
     _validate_labels,
     log_loss_per_instance,
+    risk_coverage_statistics,
 )
 from probly.metrics.numpy import _numpy_convex_hull_lp_coverage
 from probly.representation.credal_set.torch import TorchConvexCredalSet
@@ -333,3 +335,30 @@ def _torch_expected_loss(loss_vector: torch.Tensor, y_true: object) -> torch.Ten
         # A class without target mass never occurs, so it adds no loss even where that loss is infinite.
         return torch.where(target > 0, target * loss_vector, loss_vector.new_zeros(())).sum(dim=-1)
     return torch.gather(loss_vector, -1, target.long().unsqueeze(-1)).squeeze(-1)
+
+
+@risk_coverage_statistics.register(torch.Tensor)
+def torch_risk_coverage_statistics(
+    criterion: torch.Tensor, losses: torch.Tensor
+) -> RiskCoverageStatistics[torch.Tensor]:
+    """Compute the sorted risk-coverage statistics for PyTorch tensors."""
+    order = torch.argsort(criterion, stable=True)
+    thresholds = criterion[order]
+    dtype = losses.dtype if losses.is_floating_point() else torch.get_default_dtype()
+    sorted_losses = losses.to(dtype)[order]
+    cumulative = torch.cat([sorted_losses.new_zeros(1), torch.cumsum(sorted_losses, dim=0)])
+    # The runs of tied thresholds are found by comparing neighbors and not by torch.searchsorted, which does not
+    # find NaN. NaN is sorted last, and all NaN are one run, as in NumPy and JAX.
+    num_instances = thresholds.shape[0]
+    position = torch.arange(num_instances, device=thresholds.device)
+    same_as_previous = (thresholds[1:] == thresholds[:-1]) | (thresholds[1:].isnan() & thresholds[:-1].isnan())
+    starts_run = torch.cat([same_as_previous.new_ones(1), ~same_as_previous])
+    ends_run = torch.cat([~same_as_previous, same_as_previous.new_ones(1)])
+    below = torch.cummax(torch.where(starts_run, position, 0), dim=0).values
+    accepted = torch.cummin(torch.where(ends_run, position + 1, num_instances).flip(0), dim=0).values.flip(0)
+    loss_below = cumulative[below]
+    accepted_loss = cumulative[accepted]
+    rank = torch.arange(1, num_instances + 1, dtype=dtype, device=losses.device)
+    tie_mean = (accepted_loss - loss_below) / (accepted - below)
+    expected_loss = loss_below + (rank - below) * tie_mean
+    return RiskCoverageStatistics(thresholds, accepted.to(dtype), accepted_loss, rank, expected_loss)

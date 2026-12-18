@@ -8,6 +8,7 @@ from . import numpy as numpy
 
 # eagerly register numpy (always available)
 from ._common import (
+    RiskCoverageStatistics as RiskCoverageStatistics,
     ScoringRule,
     _asarray_like,
     _expected_loss,
@@ -18,6 +19,8 @@ from ._common import (
     _probabilities,
     accuracy,
     auc,
+    augrc,
+    aurc,
     average_interval_width,
     average_precision_score,
     brier_loss,
@@ -25,6 +28,7 @@ from ._common import (
     classwise_ece,
     convex_hull_coverage,
     coverage,
+    coverage_at_risk,
     efficiency,
     expected_calibration_error,
     false_negative_rate,
@@ -32,6 +36,9 @@ from ._common import (
     log_loss,
     log_loss_per_instance,
     precision_recall_curve,
+    risk_at_coverage,
+    risk_coverage_curve,
+    risk_coverage_statistics,
     roc_auc_score,
     roc_curve,
     spherical_loss,
@@ -54,6 +61,7 @@ from ._common import (
 @convex_hull_coverage.delayed_register(TORCH_VALUE)
 @expected_calibration_error.delayed_register(TORCH_VALUE)
 @precision_recall_curve.delayed_register(TORCH_VALUE)
+@risk_coverage_statistics.delayed_register(TORCH_VALUE)
 @roc_curve.delayed_register(TORCH_VALUE)
 def _(_: type) -> None:
     from . import torch as torch  # noqa: PLC0415
@@ -71,6 +79,7 @@ def _(_: type) -> None:
 @convex_hull_coverage.delayed_register(JAX_VALUE)
 @expected_calibration_error.delayed_register(JAX_VALUE)
 @precision_recall_curve.delayed_register(JAX_VALUE)
+@risk_coverage_statistics.delayed_register(JAX_VALUE)
 @roc_curve.delayed_register(JAX_VALUE)
 def _(_: type) -> None:
     from . import jax as jax  # noqa: PLC0415
@@ -80,6 +89,8 @@ __all__ = [
     "ScoringRule",
     "accuracy",
     "auc",
+    "augrc",
+    "aurc",
     "average_interval_width",
     "average_precision_score",
     "brier_loss",
@@ -87,6 +98,7 @@ __all__ = [
     "classwise_ece",
     "convex_hull_coverage",
     "coverage",
+    "coverage_at_risk",
     "efficiency",
     "expected_calibration_error",
     "false_negative_rate",
@@ -94,6 +106,8 @@ __all__ = [
     "log_loss",
     "log_loss_per_instance",
     "precision_recall_curve",
+    "risk_at_coverage",
+    "risk_coverage_curve",
     "roc_auc_score",
     "roc_curve",
     "spherical_loss",

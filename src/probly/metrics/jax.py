@@ -58,6 +58,7 @@ from probly.representation.distribution.jax_categorical import (
 )
 
 from ._common import (
+    RiskCoverageStatistics,
     _asarray_like,
     _expected_loss,
     _floating,
@@ -71,6 +72,7 @@ from ._common import (
     expected_calibration_error,
     log_loss_per_instance,
     precision_recall_curve,
+    risk_coverage_statistics,
     roc_curve,
 )
 
@@ -321,3 +323,21 @@ def _jax_expected_loss(loss_vector: jax.Array, y_true: object) -> jax.Array:
         # A class without target mass never occurs, so it adds no loss even where that loss is infinite.
         return jnp.where(target > 0, target * loss_vector, 0.0).sum(axis=-1)
     return jnp.take_along_axis(loss_vector, target[..., None], axis=-1).squeeze(-1)
+
+
+@risk_coverage_statistics.register((jax.Array, Tracer))
+def jax_risk_coverage_statistics(criterion: jax.Array, losses: jax.Array) -> RiskCoverageStatistics[jax.Array]:
+    """Compute the sorted risk-coverage statistics for JAX arrays."""
+    order = jnp.argsort(criterion, stable=True)
+    thresholds = criterion[order]
+    dtype = jnp.result_type(losses.dtype, jnp.float32)
+    sorted_losses = losses.astype(dtype)[order]
+    cumulative = jnp.concatenate([jnp.zeros(1, dtype=dtype), jnp.cumsum(sorted_losses)])
+    below = jnp.searchsorted(thresholds, thresholds, side="left")
+    accepted = jnp.searchsorted(thresholds, thresholds, side="right")
+    loss_below = cumulative[below]
+    accepted_loss = cumulative[accepted]
+    rank = jnp.arange(1, thresholds.shape[0] + 1, dtype=dtype)
+    tie_mean = (accepted_loss - loss_below) / (accepted - below)
+    expected_loss = loss_below + (rank - below) * tie_mean
+    return RiskCoverageStatistics(thresholds, accepted.astype(dtype), accepted_loss, rank, expected_loss)

@@ -7,6 +7,8 @@ from probly.lazy_types import (
     FLAX_MODULE,
     RIVER_ARF_CLASSIFIER,
     RIVER_ARF_REGRESSOR,
+    SKLEARN_ENSEMBLE_CLASSIFIER,
+    SKLEARN_ENSEMBLE_REGRESSOR,
     SKLEARN_MODULE,
     TORCH_MODULE,
     TORCH_MODULE_LIST,
@@ -27,9 +29,10 @@ EnsemblePredictor.register(
         TORCH_MODULE_LIST,
         FLAX_LIST,
         RIVER_ARF_REGRESSOR,
+        *SKLEARN_ENSEMBLE_REGRESSOR,
     )
 )
-EnsembleCategoricalDistributionPredictor.register(RIVER_ARF_CLASSIFIER)
+EnsembleCategoricalDistributionPredictor.register((RIVER_ARF_CLASSIFIER, *SKLEARN_ENSEMBLE_CLASSIFIER))
 
 
 ## Torch
@@ -46,6 +49,7 @@ def _(_: type) -> None:
 
 ## Sklearn
 @ensemble_generator.delayed_register(SKLEARN_MODULE)
+@predict_raw.delayed_register((*SKLEARN_ENSEMBLE_CLASSIFIER, *SKLEARN_ENSEMBLE_REGRESSOR))
 def _(_: type) -> None:
     from . import sklearn as sklearn  # noqa: PLC0415
 

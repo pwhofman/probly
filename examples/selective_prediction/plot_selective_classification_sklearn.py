@@ -4,12 +4,11 @@ Selective classification with a random forest
 
 A selective predictor answers where the model is certain and abstains where it
 is not. :func:`~probly.selective_prediction.selective_predictor` builds one
-from four choices:
+from three choices:
 
 1. the *model* and its uncertainty method, here a random forest,
 2. the *criterion* that scores how uncertain a prediction is,
-3. the *decider* that gives the prediction itself (the default is the mean),
-4. the *rule* that turns scores into accept or abstain.
+3. the *rule* that turns scores into accept or abstain.
 
 This example builds a selective classifier for handwritten digits, looks at
 what it returns, and compares the three notions of uncertainty as criteria.
@@ -23,7 +22,7 @@ from sklearn.datasets import load_digits
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
 
-from probly.metrics.selective_prediction import risk_coverage_curve
+from probly.plot import plot_risk_coverage_curve
 from probly.selective_prediction import selective_predictor
 
 SEED = 0
@@ -65,11 +64,13 @@ print(f"Fitted threshold on the uncertainty: {sp.threshold_:.3f}")
 # %%
 # Predict
 # -------
-# A prediction carries the decision, the uncertainty and the accept mask of
-# every instance. The decision is the mean class distribution of the trees.
+# A prediction carries the predicted label, the uncertainty and the accept
+# mask of every instance. ``out.prediction[out.accepted]`` are the answers
+# and ``X_test[~out.accepted]`` the inputs to hand to someone else.
+# ``out.decision`` keeps the mean class distribution of the trees.
 
 out = sp.predict(X_test)
-labels = forest.classes_[out.decision.probabilities.argmax(-1)]
+labels = out.prediction
 print(f"Coverage: {out.coverage:.3f}")
 print(f"Accuracy on the accepted digits: {(labels == y_test)[out.accepted].mean():.3f}")
 print(f"Accuracy on the rejected digits: {(labels == y_test)[~out.accepted].mean():.3f}")
@@ -92,24 +93,18 @@ for name, value in sp.evaluate(y_test, X_test).items():
 # possible coverage; lower is better.
 
 losses = (labels != y_test).astype(float)
-fig, ax = plt.subplots(figsize=(6, 4))
+criteria = {}
 for criterion in ("total", "aleatoric", "epistemic"):
     candidate = selective_predictor(forest, criterion=criterion, coverage=0.8).fit(X_calib)
-    result = candidate.evaluate(y_test, X_test)
-    coverage, risk, _ = risk_coverage_curve(candidate.predict(X_test).uncertainty, losses)
-    ax.plot(coverage, risk, label=f"{criterion} (AURC {result['aurc']:.3f})")
+    candidate_out = candidate.predict(X_test)
+    result = candidate.evaluate(y_test, prediction=candidate_out)
+    criteria[criterion] = candidate_out.uncertainty
     print(
-        f"{criterion:>9}: coverage {result['selected:coverage']:.3f}, "
-        f"error among accepted {result['selected:risk']:.3f}"
+        f"{criterion:>9}: coverage {result['coverage']:.3f}, "
+        f"error among accepted {result['selective_risk']:.3f}, AURC {result['aurc']:.3f}"
     )
-ax.axhline(losses.mean(), color="gray", linestyle=":", label="no abstention")
-ax.set_xlabel("Coverage (fraction of digits answered)")
-ax.set_ylabel("Error among answered digits")
-ax.set_xlim(0.2, 1.0)
-ax.set_ylim(0.0, losses.mean() * 1.5)
-ax.legend()
-ax.set_title("Risk-coverage curves of a random forest")
-fig.tight_layout()
+fig = plot_risk_coverage_curve(criteria, losses)
+fig.axes[0].set_title("Risk-coverage curves of a random forest")
 plt.show()
 
 # %%

@@ -10,7 +10,7 @@ import pytest
 jax = pytest.importorskip("jax")
 jnp = pytest.importorskip("jax.numpy")
 
-from probly.metrics.selective_prediction import augrc, aurc, risk_coverage_curve  # noqa: E402
+from probly.metrics import augrc, aurc, risk_coverage_curve  # noqa: E402
 
 from ._suite import ALL_CHECKS  # noqa: E402
 

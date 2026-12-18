@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from flextype import flexdispatch
 
-from probly.metrics.selective_prediction import augrc, aurc, coverage_at_risk, risk_at_coverage
+from probly.evaluation._metric_spec import parse_metric_spec
+from probly.metrics import augrc, aurc, coverage_at_risk, risk_at_coverage
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 DEFAULT_SELECTIVE_PREDICTION_METRICS: tuple[str, ...] = ("aurc", "augrc", "risk@1")
 
@@ -20,7 +21,7 @@ def selective_prediction(criterion: object, losses: object, n_bins: int = 50) ->
 
     This is the binned evaluation. For the exact risk-coverage curve and its summaries, which do not depend on
     ``n_bins`` or on the order of tied instances, see :func:`evaluate_selective_prediction` and
-    :mod:`probly.metrics.selective_prediction`.
+    :func:`~probly.metrics.risk_coverage_curve`.
 
     Perform selective prediction based on criterion and losses. The criterion is used to sort the losses.
     In line with uncertainty literature the sorting is done in descending order, i.e. the losses with the
@@ -44,20 +45,32 @@ def selective_prediction(criterion: object, losses: object, n_bins: int = 50) ->
     raise NotImplementedError(msg)
 
 
+STATIC_METRICS: dict[str, Callable[[Any, Any], Any]] = {
+    "aurc": aurc,
+    "augrc": augrc,
+}
+"""Summaries of the whole risk-coverage curve."""
+
+DYNAMIC_METRICS: dict[str, tuple[Callable[[Any, Any, float], tuple[float, float]], str]] = {
+    "risk": (risk_at_coverage, "coverage"),
+    "coverage": (coverage_at_risk, "risk"),
+}
+"""Working points of the risk-coverage curve, each with the name of the realized quantity it reports as well."""
+
+
 def _working_point(name: str) -> tuple[str, float]:
     """Split a working-point metric such as ``"risk@0.8"`` or ``"risk@80%"`` into its kind and its target."""
-    kind, _, target = name.partition("@")
     try:
-        value = float(target.removesuffix("%")) / 100.0 if target.endswith("%") else float(target)
-    except ValueError:
-        value = float("nan")
-    if kind not in {"risk", "coverage"} or value != value:  # noqa: PLR0124
+        kind, target = parse_metric_spec(name)
+        if kind not in DYNAMIC_METRICS:
+            raise KeyError(kind)  # noqa: TRY301
+    except Exception as e:
         msg = (
             f"Unknown selective prediction metric {name!r}. Use 'aurc', 'augrc', 'risk@<coverage>' or "
             "'coverage@<risk>', for example 'risk@0.8'."
         )
-        raise ValueError(msg)
-    return kind, value
+        raise ValueError(msg) from e
+    return kind, target
 
 
 def evaluate_selective_prediction(
@@ -73,15 +86,16 @@ def evaluate_selective_prediction(
         losses: Loss of each prediction, of shape ``(n,)``.
         metrics: The metrics to compute, one name or several:
 
-            - ``"aurc"``: area under the risk-coverage curve, see :func:`~probly.metrics.selective_prediction.aurc`.
+            - ``"aurc"``: area under the risk-coverage curve, see :func:`~probly.metrics.aurc`.
             - ``"augrc"``: area under the generalized risk-coverage curve, see
-              :func:`~probly.metrics.selective_prediction.augrc`.
+              :func:`~probly.metrics.augrc`.
             - ``"risk@<coverage>"``: selective risk at a target coverage, such as ``"risk@0.8"`` or
               ``"risk@80%"``. Also reports the realized coverage as ``"risk@<coverage>:coverage"``.
             - ``"coverage@<risk>"``: largest coverage with at most the target risk, such as ``"coverage@0.05"``.
               Also reports the realized risk as ``"coverage@<risk>:risk"``.
 
-            Defaults to ``("aurc", "augrc", "risk@1")``; the risk at full coverage is the plain mean loss, which
+            ``"all"`` stands for every summary of the whole curve and the risk at full coverage. This is also the
+            default, ``("aurc", "augrc", "risk@1")``; the risk at full coverage is the plain mean loss, which
             separates a better predictor from a better ranking.
 
     Returns:
@@ -94,6 +108,8 @@ def evaluate_selective_prediction(
     """
     if metrics is None:
         names: tuple[str, ...] = DEFAULT_SELECTIVE_PREDICTION_METRICS
+    elif metrics == "all":
+        names = (*STATIC_METRICS, "risk@1")
     elif isinstance(metrics, str):
         names = (metrics,)
     else:
@@ -101,14 +117,11 @@ def evaluate_selective_prediction(
 
     result: dict[str, float] = {}
     for name in names:
-        if name == "aurc":
-            result[name] = float(aurc(criterion, losses))
-        elif name == "augrc":
-            result[name] = float(augrc(criterion, losses))
+        static_metric = STATIC_METRICS.get(name.lower().strip()) if isinstance(name, str) else None
+        if static_metric is not None:
+            result[name] = float(static_metric(criterion, losses))
         else:
             kind, target = _working_point(name)
-            if kind == "risk":
-                result[name], result[f"{name}:coverage"] = risk_at_coverage(criterion, losses, target)
-            else:
-                result[name], result[f"{name}:risk"] = coverage_at_risk(criterion, losses, target)
+            dynamic_metric, realized = DYNAMIC_METRICS[kind]
+            result[name], result[f"{name}:{realized}"] = dynamic_metric(criterion, losses, target)
     return result

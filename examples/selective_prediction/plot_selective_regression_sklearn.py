@@ -55,9 +55,9 @@ gp.fit(x_train[:, None], y_train)
 sp_gp = selective_predictor(gp, criterion="total", coverage=0.7).fit(x_calib[:, None])
 out_gp = sp_gp.predict(x_test[:, None])
 result = sp_gp.evaluate(y_test, x_test[:, None])
-print(f"Coverage: {result['selected:coverage']:.3f}")
-print(f"Mean squared error on all inputs:      {result['risk@1']:.3f}")
-print(f"Mean squared error on accepted inputs: {result['selected:risk']:.3f}")
+print(f"Coverage: {result['coverage']:.3f}")
+print(f"Mean squared error on all inputs:      {result['risk']:.3f}")
+print(f"Mean squared error on accepted inputs: {result['selective_risk']:.3f}")
 
 # %%
 # A selective random forest
@@ -71,9 +71,9 @@ forest.fit(x_train[:, None], y_train)
 sp_forest = selective_predictor(forest, criterion="epistemic", coverage=0.7).fit(x_calib[:, None])
 out_forest = sp_forest.predict(x_test[:, None])
 result = sp_forest.evaluate(y_test, x_test[:, None])
-print(f"Coverage: {result['selected:coverage']:.3f}")
-print(f"Mean squared error on all inputs:      {result['risk@1']:.3f}")
-print(f"Mean squared error on accepted inputs: {result['selected:risk']:.3f}")
+print(f"Coverage: {result['coverage']:.3f}")
+print(f"Mean squared error on all inputs:      {result['risk']:.3f}")
+print(f"Mean squared error on accepted inputs: {result['selective_risk']:.3f}")
 
 # %%
 # Where the models abstain
@@ -91,7 +91,7 @@ print(f"Mean squared error on accepted inputs: {result['selected:risk']:.3f}")
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)
 for ax, out, name in ((axes[0], out_gp, "Gaussian process"), (axes[1], out_forest, "Random forest")):
-    decision = np.asarray(out.decision)
+    decision = np.asarray(out.prediction)
     accepted = np.asarray(out.accepted)
     ax.scatter(x_train, y_train, s=8, color="gray", alpha=0.6, label="training data")
     ax.plot(x_test, target(x_test), color="black", linewidth=1, linestyle=":", label="truth")

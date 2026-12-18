@@ -58,8 +58,8 @@ sp = selective_predictor(forest, criterion="total", risk=RISK, delta=DELTA)
 sp.fit(X_calib, y_calib)
 result = sp.evaluate(y_test, X_test)
 print(f"Fitted threshold: {sp.threshold_:.3f}")
-print(f"Coverage on the test points: {result['selected:coverage']:.3f}")
-print(f"Error among the accepted test points: {result['selected:risk']:.3f} (target {RISK})")
+print(f"Coverage on the test points: {result['coverage']:.3f}")
+print(f"Error among the accepted test points: {result['selective_risk']:.3f} (target {RISK})")
 
 # %%
 # The price of a guarantee
@@ -71,15 +71,8 @@ print(f"Error among the accepted test points: {result['selected:risk']:.3f} (tar
 # forest once per target.
 
 out_calib, out_test = sp.predict(X_calib), sp.predict(X_test)
-classes = forest.classes_
-
-
-def zero_one(out, labels):
-    return (classes[out.decision.probabilities.argmax(-1)] != labels).astype(float)
-
-
-u_calib, loss_calib = out_calib.uncertainty, zero_one(out_calib, y_calib)
-u_test, loss_test = out_test.uncertainty, zero_one(out_test, y_test)
+u_calib, loss_calib = out_calib.uncertainty, (out_calib.prediction != y_calib).astype(float)
+u_test, loss_test = out_test.uncertainty, (out_test.prediction != y_test).astype(float)
 
 targets = [0.05, 0.075, 0.1, 0.15, 0.2]
 coverages, risks = [], []
@@ -145,7 +138,8 @@ plt.show()
 #
 # Learn then Test or SGR
 # ----------------------
-# The risk rule has two methods. The default, ``method="learn_then_test"``,
+# The risk rule has two methods, chosen with ``method=`` on the selective
+# predictor or on the selector. The default, ``method="learn_then_test"``,
 # walks the thresholds from strict to lenient in a few test sequences. The
 # other, ``method="sgr"``, is selective classification with guaranteed risk
 # (Geifman and El-Yaniv, 2017), a binary search over the thresholds. Both give

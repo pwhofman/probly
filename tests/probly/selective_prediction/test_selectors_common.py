@@ -63,10 +63,33 @@ def test_threshold_selector_accepts_ties_and_rejects_nan() -> None:
 
 def test_select_checks_input() -> None:
     rule = selector(threshold=0.5)
-    with pytest.raises(TypeError, match="must be an array"):
-        rule.select([0.1, 0.2])
     with pytest.raises(ValueError, match="one-dimensional"):
         rule.select(np.zeros((2, 2)))
+    with pytest.raises(ValueError, match="one-dimensional"):
+        rule.select(0.1)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        rule.select([[0.1, 0.2]])
+
+
+def test_lists_are_accepted_and_give_numpy_masks() -> None:
+    rule = selector(coverage=0.5).calibrate([0.4, 0.1, 0.3, 0.2, 0.5])
+    assert rule.threshold == 0.3
+    accepted = rule.select([0.1, 0.3, 0.6])
+    assert isinstance(accepted, np.ndarray)
+    assert accepted.dtype == bool
+    np.testing.assert_array_equal(accepted, [True, True, False])
+    risk_rule = selector(risk=0.2, delta=0.1).calibrate(list(np.linspace(0, 1, 100)), [0] * 100)
+    assert risk_rule.threshold == 1.0
+
+
+def test_pandas_series_are_accepted_and_give_numpy_masks() -> None:
+    pd = pytest.importorskip("pandas")
+    scores = pd.Series([0.4, 0.1, 0.3, 0.2, 0.5], index=list("abcde"))
+    rule = selector(coverage=0.5).calibrate(scores)
+    assert rule.threshold == 0.3
+    accepted = rule.select(scores)
+    assert isinstance(accepted, np.ndarray)
+    np.testing.assert_array_equal(accepted, [False, True, True, True, False])
 
 
 def test_coverage_selector_uses_conformal_quantile() -> None:
@@ -80,10 +103,28 @@ def test_coverage_selector_uses_conformal_quantile() -> None:
     assert rule.select(scores).sum() == 8
 
 
-def test_coverage_selector_with_few_instances_accepts_everything() -> None:
-    rule = selector(coverage=0.9).calibrate(np.array([0.3, 0.1]))
+def test_coverage_selector_with_few_instances_warns_and_accepts_everything() -> None:
+    with pytest.warns(UserWarning, match="too few calibration instances for coverage=0.9: got 2, and at least 9"):
+        rule = selector(coverage=0.9).calibrate(np.array([0.3, 0.1]))
     assert rule.threshold == math.inf
-    assert selector(coverage=1.0).calibrate(np.arange(5.0)).threshold == math.inf
+    assert rule.select(np.array([0.0, 1e300, math.inf])).all()
+    with pytest.warns(UserWarning, match="no finite number is enough"):
+        assert selector(coverage=1.0).calibrate(np.arange(5.0)).threshold == math.inf
+
+
+def test_coverage_selector_with_just_enough_instances_does_not_warn() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rule = selector(coverage=0.9).calibrate(np.arange(9.0))
+    assert rule.threshold == 8.0
+
+
+@pytest.mark.parametrize("n", [1, 2, 9, 10, 50, 99, 333])
+def test_coverage_selector_threshold_is_the_exact_order_statistic(n: int) -> None:
+    scores = np.random.default_rng(n).permutation(n).astype(float)
+    for rank in range(1, n + 1):
+        # A coverage of rank / (n + 1) asks for exactly the rank-th smallest value.
+        assert selector(coverage=rank / (n + 1)).calibrate(scores).threshold == rank - 1
 
 
 def test_coverage_selector_float_rank_is_exact() -> None:
