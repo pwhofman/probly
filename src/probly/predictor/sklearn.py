@@ -8,7 +8,6 @@ import numpy as np
 from sklearn.base import BaseEstimator
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
 from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingClassifier
-from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 from sklearn.linear_model import LogisticRegression, LogisticRegressionCV, SGDClassifier
 from sklearn.neighbors import NearestCentroid
 
@@ -24,9 +23,6 @@ from ._common import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-GaussianDistributionPredictor.register(GaussianProcessRegressor)
-LogitDistributionPredictor.register(GaussianProcessClassifier)
 
 _SAFE_DECISION_FUNCTION_TYPES = (
     GradientBoostingClassifier,

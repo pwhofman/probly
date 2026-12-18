@@ -8,6 +8,8 @@ import numpy as np
 
 from probly.metrics import average_precision_score, roc_auc_score, roc_curve
 
+from ._metric_spec import parse_metric_spec
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -173,17 +175,7 @@ def parse_dynamic_metric(spec: str) -> tuple[str, float]:
     """
     try:
         spec = spec.lower().strip()
-
-        if "@" not in spec:
-            base = spec
-            threshold = 0.95
-        else:
-            base, t = spec.split("@")
-            base = base.lower().strip()
-            t = t.strip().lower()
-
-            threshold = float(t[:-1]) / 100 if t.endswith("%") else float(t)
-
+        base, threshold = parse_metric_spec(spec, default=0.95)
         _validate_threshold(threshold)
         _validate_base_metric(base)
 

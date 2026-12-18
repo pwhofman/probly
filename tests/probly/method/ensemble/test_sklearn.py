@@ -384,7 +384,9 @@ class TestNestedRandomStates:
 
         for member in members:
             member.fit(x, y)
-        probabilities = [np.asarray(distribution.probabilities) for distribution in predict(members, x_new)]
+        # A bagging classifier is itself an ensemble, whose prediction is one distribution per member, so the
+        # members are compared through scikit-learn's own averaged probabilities.
+        probabilities = [np.asarray(member.predict_proba(x_new)) for member in members]
 
         for i in range(len(probabilities)):
             for j in range(i + 1, len(probabilities)):

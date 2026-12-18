@@ -407,3 +407,47 @@ def test_gaussian_predict_rejects_non_callable_predict() -> None:
     GaussianDistributionPredictor.register_instance(model)
     with pytest.raises(NotImplementedError, match="No predict function"):
         predict_raw(model, np.zeros((1, 1)))
+
+
+@pytest.mark.parametrize("first_import", ["probly", "sklearn.gaussian_process"])
+@pytest.mark.parametrize("first_call", ["representer", "predict"])
+def test_gaussian_processes_are_typed_before_the_first_prediction(first_import: str, first_call: str) -> None:
+    """The Gaussian process types used to be registered only once a prediction had loaded the sklearn module."""
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    import textwrap  # noqa: PLC0415
+
+    script = textwrap.dedent(
+        """\
+        import importlib
+        import sys
+
+        importlib.import_module(sys.argv[1])
+        import numpy as np
+        from probly.predictor import predict
+        from probly.representation.distribution import GaussianDistribution
+        from probly.representation.distribution.numpy_categorical import NumpyLogitCategoricalDistribution
+        from probly.representer import DummyRepresenter, representer
+        from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
+
+        assert "probly.predictor.sklearn" not in sys.modules
+        x = np.random.default_rng(0).normal(size=(30, 2))
+        regressor = GaussianProcessRegressor().fit(x, x[:, 0])
+        classifier = GaussianProcessClassifier().fit(x, x[:, 0] > 0)
+        if sys.argv[2] == "representer":
+            assert isinstance(representer(regressor), DummyRepresenter)
+            assert isinstance(representer(regressor).represent(x), GaussianDistribution)
+            assert isinstance(representer(classifier).represent(x), NumpyLogitCategoricalDistribution)
+        else:
+            assert isinstance(predict(regressor, x), GaussianDistribution)
+            assert isinstance(predict(classifier, x), NumpyLogitCategoricalDistribution)
+        """
+    )
+    result = subprocess.run(  # noqa: S603 - fixed script and argument choices
+        [sys.executable, "-c", script, first_import, first_call],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

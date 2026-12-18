@@ -33,6 +33,22 @@ JAX_VALUE = (JAX_ARRAY, JAX_ARRAY_LIKE, JAX_TRACER)
 
 SKLEARN_MODULE = "sklearn.base.BaseEstimator"
 SKLEARN_CALIBRATED_CLASSIFIER_CV = "sklearn.calibration.CalibratedClassifierCV"
+SKLEARN_GAUSSIAN_PROCESS_CLASSIFIER = "sklearn.gaussian_process.GaussianProcessClassifier"
+SKLEARN_GAUSSIAN_PROCESS_REGRESSOR = "sklearn.gaussian_process.GaussianProcessRegressor"
+
+SKLEARN_ENSEMBLE_CLASSIFIER = (
+    "sklearn.ensemble.RandomForestClassifier",
+    "sklearn.ensemble.ExtraTreesClassifier",
+    "sklearn.ensemble.BaggingClassifier",
+)
+"""Lazy dispatch types for scikit-learn classifiers that average exchangeable members."""
+
+SKLEARN_ENSEMBLE_REGRESSOR = (
+    "sklearn.ensemble.RandomForestRegressor",
+    "sklearn.ensemble.ExtraTreesRegressor",
+    "sklearn.ensemble.BaggingRegressor",
+)
+"""Lazy dispatch types for scikit-learn regressors that average exchangeable members."""
 
 RIVER_ARF_CLASSIFIER = "river.forest.adaptive_random_forest.ARFClassifier"
 RIVER_ARF_REGRESSOR = "river.forest.adaptive_random_forest.ARFRegressor"
