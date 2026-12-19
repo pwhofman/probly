@@ -14,16 +14,9 @@ from probly.metrics import log_loss_per_instance, zero_one_loss_per_instance
 from probly.predictor import predict
 from probly.quantification import EpistemicUncertainty, mutual_information
 import probly.selective_prediction as package
-from probly.selective_prediction import (
-    CoverageSelector,
-    RiskSelector,
-    SelectivePrediction,
-    SelectivePredictor,
-    ThresholdSelector,
-    selective_predictor,
-    selector,
-)
+from probly.selective_prediction import SelectivePrediction, SelectivePredictor, selective_predictor, selector
 from probly.selective_prediction._common import GenericSelectivePredictor
+from probly.selective_prediction.selectors import CoverageSelector, RiskSelector, ThresholdSelector
 
 from ._helpers import KeywordRepresenter, MembersRepresenter, SingleRepresenter, member_probabilities, sample_labels
 
@@ -37,12 +30,9 @@ CALIB, TEST = slice(0, 100), slice(100, 200)
 
 def test_public_names() -> None:
     assert set(package.__all__) == {
-        "CoverageSelector",
-        "RiskSelector",
         "SelectivePrediction",
         "SelectivePredictor",
         "Selector",
-        "ThresholdSelector",
         "selective_predictor",
         "selector",
         "selectors",
@@ -60,10 +50,6 @@ def test_requires_criterion_and_exactly_one_rule() -> None:
         selective_predictor(MembersRepresenter(), criterion="total", risk=0.1)
     with pytest.raises(TypeError, match="method"):
         selective_predictor(MembersRepresenter(), criterion="total", coverage=0.8, method="sgr")
-    with pytest.raises(TypeError, match="not both"):
-        selective_predictor(MembersRepresenter(), criterion="total", selector=selector(coverage=0.8), coverage=0.8)
-    with pytest.raises(TypeError, match="Selector"):
-        selective_predictor(MembersRepresenter(), criterion="total", selector=0.8)
 
 
 def test_criterion_is_a_name_or_a_function() -> None:
@@ -104,14 +90,12 @@ def test_unsupported_model_points_to_cast_for_classifiers_and_regressors() -> No
     assert "regressor" in note
 
 
-def test_selector_instance_is_copied() -> None:
-    rule = CoverageSelector(0.5)
-    first = selective_predictor(MembersRepresenter(), criterion="total", selector=rule)
-    second = selective_predictor(MembersRepresenter(), criterion="total", selector=rule)
+def test_predictors_do_not_share_a_selector() -> None:
+    first = selective_predictor(MembersRepresenter(), criterion="total", coverage=0.5)
+    second = selective_predictor(MembersRepresenter(), criterion="total", coverage=0.5)
     first.calibrate(None, PROBS[CALIB])
     assert first.is_calibrated
     assert isinstance(first.selector_, CoverageSelector)
-    assert not rule.is_calibrated
     assert not second.is_calibrated
 
 
@@ -283,16 +267,15 @@ def test_risk_rule_end_to_end(method: str | None) -> None:
     assert result["selective_risk"] < result["risk"]
 
 
-def test_sgr_selector_instance_in_a_selective_predictor() -> None:
+def test_inline_sgr_equals_the_selector_on_the_same_scores() -> None:
     probs = member_probabilities(n=3000, seed=3)
     labels = sample_labels(probs, seed=4)
     inline = selective_predictor(MembersRepresenter(), criterion="total", risk=0.1, delta=0.1, method="sgr")
-    ready = selective_predictor(
-        MembersRepresenter(), criterion="total", selector=selector(risk=0.1, delta=0.1, method="sgr")
-    )
     inline.calibrate(labels[:1500], probs[:1500])
-    ready.calibrate(labels[:1500], probs[:1500])
-    assert inline.threshold_ == ready.threshold_
+    out = inline.predict(probs[:1500])
+    losses = (np.asarray(out.prediction) != labels[:1500]).astype(float)
+    ready = selector(risk=0.1, delta=0.1, method="sgr").calibrate(out.uncertainty, losses)
+    assert inline.threshold_ == ready.threshold
 
 
 def test_threshold_rule_calibrate_is_a_no_op() -> None:

@@ -339,3 +339,13 @@ def test_low_precision_scores_calibrate(classifier: torch.nn.Module) -> None:
     out = sp.predict(X[TEST])
     assert out.uncertainty.dtype == torch.bfloat16
     assert sp.evaluate(Y[TEST], prediction=out)["coverage"] == pytest.approx(out.coverage)
+
+
+def test_a_fixed_threshold_is_not_replaced_by_a_loaded_state() -> None:
+    model = torch.nn.Sequential(torch.nn.Linear(3, 4))
+    fitted = selective_predictor(model, criterion="total", coverage=0.5, predictor_type="logit_classifier")
+    fitted.calibrate(None, torch.randn(20, 3))
+    fixed = selective_predictor(model, criterion="total", threshold=0.9, predictor_type="logit_classifier")
+    fixed.load_state_dict(fitted.state_dict())
+    assert fixed.threshold_ == 0.9
+    assert float(fixed.fitted_threshold) == 0.9

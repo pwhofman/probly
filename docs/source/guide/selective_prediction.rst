@@ -246,7 +246,8 @@ For a ``torch.nn.Module`` the selective predictor is a module itself,
 :class:`~probly.selective_prediction.torch.TorchSelectivePredictor`. It
 follows ``.to(device)`` and ``.eval()``, predicts without gradients, and keeps
 the fitted threshold in its ``state_dict``, so a calibrated predictor is saved
-and loaded like any other module.
+and loaded like any other module. A fixed ``threshold=`` is an argument and is
+not replaced by a loaded state.
 
 Regression
 ==========

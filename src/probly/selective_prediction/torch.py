@@ -39,7 +39,8 @@ def _torch_concatenate(first: Any, *rest: Any) -> Any:  # noqa: ANN401
 def _torch_adopt_loaded_threshold(module: TorchSelectivePredictor, _incompatible_keys: object) -> None:
     """After ``load_state_dict``: take over a loaded threshold, or keep the current one if none was saved."""
     loaded = float(module.fitted_threshold)
-    if not math.isnan(loaded):
+    # A fixed threshold is an argument, not fitted state: a saved one does not replace it.
+    if not math.isnan(loaded) and module.threshold is None:
         module.selector_.threshold = loaded
     module._store_threshold()  # noqa: SLF001
 

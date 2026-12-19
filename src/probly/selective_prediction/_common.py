@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from abc import ABC
-import copy
 from dataclasses import dataclass
 import math
 from typing import TYPE_CHECKING, Any, Concatenate, Literal, Protocol, Self, cast, runtime_checkable
@@ -43,7 +42,7 @@ type RiskMethod = Literal["learn_then_test", "sgr"]
 _CRITERION_NAMES: tuple[CriterionName, ...] = ("total", "aleatoric", "epistemic")
 _NAMED_LOSSES: tuple[Any, ...] = (*CATEGORICAL_SCORING_RULES, squared_error_per_instance)
 _DEFAULT_METRICS = ("aurc", "augrc")
-_OWN_KEYWORDS = "criterion, coverage, risk, delta, threshold, selector, method, loss and decider"
+_OWN_KEYWORDS = "criterion, coverage, risk, delta, threshold, method, loss and decider"
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,26 +216,15 @@ def _check_criterion(criterion: object) -> None:
         raise TypeError(msg)
 
 
-def _resolve_selector(
-    rule: Selector | None, shorthand: Mapping[str, object], other_keywords: Iterable[str]
-) -> Selector:
-    """Build the selector from the rule keywords, or copy the one that was passed."""
-    if rule is None:
-        try:
-            return build_selector(**cast("Any", shorthand))
-        except TypeError as error:
-            others = ", ".join(sorted(other_keywords))
-            if others:
-                error.add_note(f"The other keywords ({others}) are passed on to probly.representer.representer.")
-            raise
-    if not isinstance(rule, Selector):
-        msg = f"selector must be a Selector, got {type(rule).__name__}. Build one with selector(...)."
-        raise TypeError(msg)
-    if any(value is not None for value in shorthand.values()):
-        msg = "Pass either selector=... or one of coverage=..., risk=... with delta=..., threshold=..., not both."
-        raise TypeError(msg)
-    # A copy, so that calibrating this predictor does not change the selector of another one.
-    return copy.deepcopy(rule)
+def _resolve_selector(shorthand: Mapping[str, object], other_keywords: Iterable[str]) -> Selector:
+    """Build the selector from the rule keywords."""
+    try:
+        return build_selector(**cast("Any", shorthand))
+    except TypeError as error:
+        others = ", ".join(sorted(other_keywords))
+        if others:
+            error.add_note(f"The other keywords ({others}) are passed on to probly.representer.representer.")
+        raise
 
 
 def _resolve_representer(predictor: object, representer_kwargs: Mapping[str, Any]) -> Representer[Any, Any, Any, Any]:
@@ -301,7 +289,6 @@ class _SelectivePredictorBase[**In, D](ABC):
         risk: float | None = None,
         delta: float | None = None,
         threshold: float | None = None,
-        selector: Selector | None = None,
         method: RiskMethod | None = None,
         loss: ScoringRule | None = None,
         decider: Decider[Any, D] | None = None,
@@ -315,7 +302,6 @@ class _SelectivePredictorBase[**In, D](ABC):
         self.risk = risk
         self.delta = delta
         self.threshold = threshold
-        self.selector = selector
         self.method = method
         self.loss = loss
         self.decider = decider
@@ -332,7 +318,7 @@ class _SelectivePredictorBase[**In, D](ABC):
                 raise TypeError(msg)
         representer_kwargs = dict(self.representer_kwargs or {})
         shorthand = {name: getattr(self, name) for name in ("coverage", "risk", "delta", "threshold", "method")}
-        self.selector_ = _resolve_selector(self.selector, shorthand, representer_kwargs)
+        self.selector_ = _resolve_selector(shorthand, representer_kwargs)
         self.representer_ = _resolve_representer(self.predictor, representer_kwargs)
 
     @property
@@ -687,7 +673,6 @@ def selective_predictor[**In](
     risk: float | None = None,
     delta: float | None = None,
     threshold: float | None = None,
-    selector: Selector | None = None,
     method: RiskMethod | None = None,
     loss: ScoringRule | None = None,
     decider: Decider[Any, Any] | None = None,
@@ -730,7 +715,6 @@ def selective_predictor[**In](
       it, ``"learn_then_test"`` (default) and ``"sgr"``.
     - ``threshold=0.1`` accepts where the uncertainty is at most 0.1. Needs no calibration and gives no
       guarantee.
-    - ``selector=...`` takes a ready :class:`~probly.selective_prediction.selectors.Selector`.
 
     See :func:`~probly.selective_prediction.selectors.selector` for the guarantees.
 
@@ -748,7 +732,6 @@ def selective_predictor[**In](
         risk: Rule: target error rate among accepted predictions, in ``(0, 1)``. Needs ``delta``.
         delta: Probability with which the risk guarantee may fail, in ``(0, 1)``.
         threshold: Rule: largest uncertainty at which a prediction is accepted.
-        selector: Rule: a ready selector. The predictor works on a copy, which is available as ``selector_``.
         method: How the risk rule is fitted: ``"learn_then_test"`` (default) or ``"sgr"``.
         loss: The task loss ``loss(decision, y)`` with one value per instance.
         decider: Maps the representation to the decision.
@@ -773,7 +756,6 @@ def selective_predictor[**In](
         risk=risk,
         delta=delta,
         threshold=threshold,
-        selector=selector,
         method=method,
         loss=loss,
         decider=decider,

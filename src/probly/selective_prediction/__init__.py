@@ -18,7 +18,7 @@ from ._common import (
     selective_predictor,
     selective_predictor_generator,
 )
-from .selectors import CoverageSelector, RiskSelector, Selector, ThresholdSelector, selector
+from .selectors import Selector, selector
 
 
 @selective_predictor_generator.delayed_register(SKLEARN_MODULE)
@@ -39,12 +39,9 @@ def _(_: type) -> None:
 
 
 __all__ = [
-    "CoverageSelector",
-    "RiskSelector",
     "SelectivePrediction",
     "SelectivePredictor",
     "Selector",
-    "ThresholdSelector",
     "selective_predictor",
     "selector",
     "selectors",

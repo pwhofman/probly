@@ -32,7 +32,7 @@ from probly.metrics import squared_error_per_instance, zero_one_loss_per_instanc
 from probly.predictor import predict
 from probly.quantification import mutual_information
 from probly.representation.distribution import CategoricalDistributionSample
-from probly.selective_prediction import SelectivePredictor, selective_predictor, selector
+from probly.selective_prediction import SelectivePredictor, selective_predictor
 from probly.selective_prediction._common import GenericSelectivePredictor
 from probly.selective_prediction.sklearn import SklearnSelectivePredictor
 
@@ -369,7 +369,6 @@ def test_get_params_set_params_and_clone(logistic: LogisticRegression) -> None:
         "risk",
         "delta",
         "threshold",
-        "selector",
         "method",
         "loss",
         "decider",
@@ -401,8 +400,8 @@ def test_failed_set_params_leaves_the_estimator_unchanged(logistic: LogisticRegr
     assert isinstance(clone(sp), SklearnSelectivePredictor)
 
 
-def test_cloned_predictor_with_a_selector_is_not_calibrated(logistic: LogisticRegression) -> None:
-    sp = selective_predictor(logistic, criterion="total", selector=selector(coverage=0.8)).fit(X[CALIB])
+def test_cloned_predictor_is_not_calibrated(logistic: LogisticRegression) -> None:
+    sp = selective_predictor(logistic, criterion="total", coverage=0.8).fit(X[CALIB])
     assert sp.is_calibrated
     assert not clone(sp).is_calibrated
     assert not sp.set_params(criterion=lambda rep: 1.0 - rep.probabilities.max(-1)).is_calibrated
