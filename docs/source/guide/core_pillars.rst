@@ -409,7 +409,8 @@ the three downstream tasks by which uncertainty is usually justified:
     reports the answer as AUROC.
 :Selective prediction: ``selective_prediction`` abstains on the most uncertain
     fraction of inputs and measures the accuracy that remains. A useful
-    uncertainty makes the risk-coverage curve fall.
+    uncertainty makes the risk-coverage curve fall. To build a model that
+    actually abstains, see :ref:`selective_prediction_guide`.
 :Active learning: uncertainty chooses the next labels, and the resulting
     learning curve is compared against random acquisition.
 

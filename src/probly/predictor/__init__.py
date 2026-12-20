@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from probly.lazy_types import FLAX_MODULE, LAPLACE_BASE, SKLEARN_MODULE, TORCH_MODULE
+from probly.lazy_types import (
+    FLAX_MODULE,
+    LAPLACE_BASE,
+    SKLEARN_GAUSSIAN_PROCESS_CLASSIFIER,
+    SKLEARN_GAUSSIAN_PROCESS_REGRESSOR,
+    SKLEARN_MODULE,
+    TORCH_MODULE,
+)
 
 from ._common import (
     BernoulliDistributionPredictor,
@@ -39,6 +46,11 @@ Predictor.register(
         FLAX_MODULE,
     )
 )
+
+# Gaussian processes are typed here, by name, and not in the sklearn module: that module is only loaded on the first
+# prediction, and the types are already needed before it, for example by ``representer``.
+GaussianDistributionPredictor.register(SKLEARN_GAUSSIAN_PROCESS_REGRESSOR)
+LogitDistributionPredictor.register(SKLEARN_GAUSSIAN_PROCESS_CLASSIFIER)
 
 
 @predict_raw.delayed_register(SKLEARN_MODULE)

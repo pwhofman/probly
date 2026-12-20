@@ -35,6 +35,7 @@ from probly.representation.conformal_set._common import (
 )
 from probly.representation.sample import create_sample
 from probly.representation.sample._common import Sample
+from probly.transformation.ensemble._common import EnsembleCategoricalDistributionPredictor, EnsemblePredictor
 from probly.transformation.transformation import predictor_transformation
 from probly.utils.quantile._common import calculate_quantile
 
@@ -144,9 +145,19 @@ class _ConformalPredictorBase[**In, Out](ABC):
         """Calibrate the predictor using calibration data."""
         score = self._require_score()
         prediction = predict(self.predictor, *calib_args, **calib_kwargs)
+        if isinstance(self, ClassificationConformalSetPredictor | AbsoluteErrorConformalSetPredictor):
+            # These scores take one prediction per instance, so an ensemble is scored by the mean of its members.
+            prediction = cast("Any", _member_mean(self.predictor, prediction))
         scores = score(prediction, y_calib)
         self.conformal_quantile = calculate_quantile(scores, alpha)
         return self
+
+
+def _member_mean(predictor: object, prediction: object) -> object:
+    """Reduce the member predictions of an ensemble to their mean, the prediction of the ensemble."""
+    if isinstance(predictor, EnsemblePredictor):
+        return create_sample(prediction, sample_axis=0).sample_mean()
+    return prediction
 
 
 @flexdispatch
@@ -171,7 +182,7 @@ def predict_classification_conformal_set[**In, T](
     """Predict a classification conformal set."""
     quantile, score = calibrated_state(predictor)
     prediction = predict(cast("Any", predictor).predictor, *args, **kwargs)
-    scores = score(prediction)
+    scores = score(_member_mean(cast("Any", predictor).predictor, prediction))
     return create_onehot_conformal_set(scores <= quantile)
 
 
@@ -184,6 +195,7 @@ def predict_absolute_error_conformal_set[**In, T](
     """Predict an absolute-error conformal interval."""
     quantile, _score = calibrated_state(predictor)
     prediction = predict(cast("Any", predictor).predictor, *args, **kwargs)
+    prediction = cast("Any", _member_mean(cast("Any", predictor).predictor, prediction))
     lower = prediction - quantile
     upper = prediction + quantile
     return create_interval_conformal_set(lower, upper)
@@ -252,6 +264,10 @@ def predict_uacqr_conformal_set[**In, T](
     return create_interval_conformal_set(lower, upper)
 
 
+# An ensemble of probabilistic classifiers, such as a random forest, is conformalized through the mean of its members.
+_CLASSIFIER_TYPES = (ProbabilisticClassifier, LogitClassifier, EnsembleCategoricalDistributionPredictor)
+
+
 @flexdispatch
 def conformal_generator[**In, T, Out](
     base: Predictor[In, Out],
@@ -262,18 +278,14 @@ def conformal_generator[**In, T, Out](
     raise NotImplementedError(msg)
 
 
-@predictor_transformation(
-    permitted_predictor_types=(ProbabilisticClassifier, LogitClassifier), preserve_predictor_type=False
-)
+@predictor_transformation(permitted_predictor_types=_CLASSIFIER_TYPES, preserve_predictor_type=False)
 @LACConformalSetPredictor.register_factory
 def conformal_lac[**In, T, Out](base: Predictor[In, Out]) -> LACConformalSetPredictor[In, T]:
     """Create a LAC conformal predictor wrapper."""
     return conformal_generator(base, lac_score)  # ty:ignore[invalid-argument-type]
 
 
-@predictor_transformation(
-    permitted_predictor_types=(ProbabilisticClassifier, LogitClassifier), preserve_predictor_type=False
-)
+@predictor_transformation(permitted_predictor_types=_CLASSIFIER_TYPES, preserve_predictor_type=False)
 @APSConformalSetPredictor.register_factory
 def conformal_aps[**In, T, Out](
     base: Predictor[In, Out],
@@ -283,9 +295,7 @@ def conformal_aps[**In, T, Out](
     return conformal_generator(base, APSScore(randomized=randomized))
 
 
-@predictor_transformation(
-    permitted_predictor_types=(ProbabilisticClassifier, LogitClassifier), preserve_predictor_type=False
-)
+@predictor_transformation(permitted_predictor_types=_CLASSIFIER_TYPES, preserve_predictor_type=False)
 @SAPSConformalSetPredictor.register_factory
 def conformal_saps[**In, T, Out](
     base: Predictor[In, Out],
@@ -299,9 +309,7 @@ def conformal_saps[**In, T, Out](
     )
 
 
-@predictor_transformation(
-    permitted_predictor_types=(ProbabilisticClassifier, LogitClassifier), preserve_predictor_type=False
-)
+@predictor_transformation(permitted_predictor_types=_CLASSIFIER_TYPES, preserve_predictor_type=False)
 @RAPSConformalSetPredictor.register_factory
 def conformal_raps[**In, T, Out](
     base: Predictor[In, Out],
