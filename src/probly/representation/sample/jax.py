@@ -53,7 +53,8 @@ class JaxSample[D: AnyJaxLike | jax.Array](
 
     array: D
     sample_axis: int
-    weights: jax.Array | None = None
+    # jax types iteration over an array as yielding arrays, not the floats that ``Sample.weights`` declares.
+    weights: jax.Array | None = None  # ty:ignore[incompatible-property-override]
     pytree_children: ClassVar[tuple[str, ...]] = ("array", "weights")
 
     def __post_init__(self) -> None:
