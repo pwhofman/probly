@@ -10,14 +10,18 @@ the numbers quoted in the text. The toy problem is synthetic.
 
 from __future__ import annotations
 
+import glob
 import logging
 from pathlib import Path
 from typing import Any
 
+from matplotlib import font_manager
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import matplotlib.pyplot as plt
 import mpltern  # noqa: F401  # registers the "ternary" projection
 import numpy as np
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull, Delaunay
 from sklearn.datasets import make_blobs
 import torch
 from torch import nn
@@ -32,14 +36,39 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 CONFIG = PlotConfig()
 PINK = CONFIG.color_positive
-INK = "#2c3e50"
+INK = "#272727"  # text and outline color of the paper figures
+TITLE = "black"
 MUTED = "#7f8c8d"
 CLASSES = ["dog", "fox", "cat"]
 DPI = 200
 
+# Fira Sans is the font of the paper figures. It is not bundled with matplotlib,
+# so it is registered from the usual font folders (TeX Live ships it).
+FONT_PATTERNS = (
+    "/usr/local/texlive/*/texmf-dist/fonts/opentype/public/fira/FiraSans-*.otf",
+    "~/Library/Fonts/FiraSans-*.[ot]tf",
+    "/Library/Fonts/FiraSans-*.[ot]tf",
+    "/usr/share/fonts/**/FiraSans-*.[ot]tf",
+    "~/.local/share/fonts/**/FiraSans-*.[ot]tf",
+)
+
+
+def register_fira_sans() -> bool:
+    """Make Fira Sans and Fira Mono known to matplotlib and report whether they were found."""
+    patterns = [*FONT_PATTERNS, *(pattern.replace("FiraSans", "FiraMono") for pattern in FONT_PATTERNS)]
+    paths = [path for pattern in patterns for path in glob.glob(str(Path(pattern).expanduser()), recursive=True)]
+    for path in sorted(paths):
+        font_manager.fontManager.addfont(path)
+    return bool(paths)
+
+
+HAS_FIRA_SANS = register_fira_sans()
 use_probly_style()
+plt.rcParams["font.monospace"] = ["Fira Mono", *plt.rcParams["font.monospace"]]
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
+if not HAS_FIRA_SANS:
+    logger.warning("Fira Sans not found: figures fall back to DejaVu Sans and will not match the paper figures")
 
 
 # --------------------------------------------------------------------------- helpers
@@ -50,7 +79,8 @@ def style_simplex(ax: Any) -> None:  # noqa: ANN401  # mpltern axes are untyped
         axis.set_label_position("corner")
         axis.set_label_rotation_mode("horizontal")
         axis.label.set_color(INK)
-        axis.label.set_fontsize(11)
+        axis.label.set_fontsize(13)
+        axis.label.set_fontweight("regular")
     for spine in ax.spines.values():
         spine.set_color(INK)
         spine.set_linewidth(1.0)
@@ -64,7 +94,15 @@ def simplex_axes(fig: plt.Figure, position: tuple[int, int, int], title: str, su
     ax.set_rlabel(CLASSES[2])
     style_simplex(ax)
     ax.text(
-        0.5, 1.30, title, transform=ax.transAxes, ha="center", va="bottom", fontsize=12.5, fontweight="bold", color=INK
+        0.5,
+        1.30,
+        title,
+        transform=ax.transAxes,
+        ha="center",
+        va="bottom",
+        fontsize=13.5,
+        fontweight="bold",
+        color=TITLE,
     )
     if subtitle:
         ax.text(
@@ -81,7 +119,7 @@ def simplex_axes(fig: plt.Figure, position: tuple[int, int, int], title: str, su
     return ax
 
 
-def fill_polygon(ax: Any, vertices: np.ndarray, color: str = PINK, alpha: float = 0.3) -> None:  # noqa: ANN401
+def fill_polygon(ax: Any, vertices: np.ndarray, color: str = PINK, alpha: float = 0.2) -> None:  # noqa: ANN401
     """Fill and outline a polygon given by barycentric vertices in winding order."""
     closed = np.vstack([vertices, vertices[:1]])
     ax.fill(closed[:, 0], closed[:, 1], closed[:, 2], color=color, alpha=alpha, linewidth=0)
@@ -182,7 +220,7 @@ def figure_representations() -> None:
     log_density = ((alphas - 1.0) * np.log(grid)).sum(-1)
     mode = (alphas - 1.0) / (alphas.sum() - 3.0)
     relative = np.exp(log_density - ((alphas - 1.0) * np.log(mode)).sum())
-    ax.tricontourf(grid[:, 0], grid[:, 1], grid[:, 2], relative, levels=[threshold, 1.01], colors=[PINK], alpha=0.3)
+    ax.tricontourf(grid[:, 0], grid[:, 1], grid[:, 2], relative, levels=[threshold, 1.01], colors=[PINK], alpha=0.2)
     ax.tricontour(grid[:, 0], grid[:, 1], grid[:, 2], relative, levels=[threshold], colors=[PINK], linewidths=1.8)
     ax.scatter(*mode[:, None], color=PINK, s=30, zorder=3, edgecolor="white", linewidth=0.8)
 
@@ -241,7 +279,7 @@ def figure_credal_ensembling(model: list[nn.Module], x_query: torch.Tensor) -> N
             members[:, 1],
             members[:, 2],
             facecolor="white",
-            edgecolor=INK,
+            edgecolor=PINK,
             s=24,
             linewidth=1.0,
             zorder=3,
@@ -251,7 +289,7 @@ def figure_credal_ensembling(model: list[nn.Module], x_query: torch.Tensor) -> N
             kept[:, 0],
             kept[:, 1],
             kept[:, 2],
-            color=INK,
+            color=PINK,
             s=24,
             zorder=4,
             edgecolor="white",
@@ -259,13 +297,77 @@ def figure_credal_ensembling(model: list[nn.Module], x_query: torch.Tensor) -> N
             clip_on=False,
         )
 
-    fig.suptitle("Credal ensembling", fontsize=14, fontweight="bold", color=INK, y=1.02)
+    fig.suptitle("Credal ensembling", fontsize=15, fontweight="bold", color=TITLE, y=1.02)
     fig.subplots_adjust(wspace=0.3, top=0.74, bottom=0.08, left=0.03, right=0.97)
     save(fig, "credal-ensembling.png")
 
 
+# --------------------------------------------------------------------------- figure 3
+def efficiency(points: np.ndarray) -> float:
+    """One minus the mean width of the class-wise probability intervals."""
+    return float(1.0 - (points.max(0) - points.min(0)).mean())
+
+
+def covers(points: np.ndarray, target: np.ndarray) -> bool:
+    """Whether the convex hull of barycentric points contains the target distribution."""
+    return bool(Delaunay(points[:, :2]).find_simplex(target[:2]) >= 0)
+
+
+def figure_first_order_evaluation() -> None:
+    """Coverage and efficiency on the simplex (left) next to the CIFAR-10H results of the paper (right)."""
+    truth = np.array([0.58, 0.24, 0.18])
+    large = np.array(
+        [[0.72, 0.16, 0.12], [0.50, 0.10, 0.40], [0.22, 0.26, 0.52], [0.20, 0.55, 0.25], [0.48, 0.44, 0.08]]
+    )
+    small = np.array([[0.40, 0.28, 0.32], [0.30, 0.36, 0.34], [0.32, 0.44, 0.24], [0.44, 0.36, 0.20]])
+    sets = {"large": large, "small": small}
+    for name, points in sets.items():
+        logger.info("%s credal set: covered=%s efficiency=%.2f", name, covers(points, truth), efficiency(points))
+
+    fig = plt.figure(figsize=(11.0, 4.5))
+    ax = fig.add_axes((0.05, 0.31, 0.36, 0.48), projection="ternary")
+    ax.set_tlabel(CLASSES[0])
+    ax.set_llabel(CLASSES[1])
+    ax.set_rlabel(CLASSES[2])
+    style_simplex(ax)
+
+    large_hull = np.vstack([hull_vertices(large), hull_vertices(large)[:1]])
+    ax.fill(large_hull[:, 0], large_hull[:, 1], large_hull[:, 2], color=PINK, alpha=0.2, linewidth=0)
+    ax.plot(large_hull[:, 0], large_hull[:, 1], large_hull[:, 2], color=PINK, linewidth=1.6, linestyle=(0, (4, 2)))
+    fill_polygon(ax, hull_vertices(small), alpha=0.55)
+    ax.scatter(*truth[:, None], marker="*", s=170, color=INK, edgecolor="white", linewidth=0.8, zorder=5)
+
+    handles = [
+        Line2D([], [], marker="*", markersize=12, color=INK, markeredgecolor="white", linestyle="none"),
+        Patch(facecolor=PINK, alpha=0.55, edgecolor=PINK),
+        Patch(facecolor=PINK, alpha=0.2, edgecolor=PINK, linestyle=(0, (4, 2))),
+    ]
+    labels = [
+        "ground-truth distribution",
+        f"small credal set: not covered, efficiency {efficiency(small):.2f}",
+        f"large credal set: covered, efficiency {efficiency(large):.2f}",
+    ]
+    fig.legend(
+        handles, labels, loc="lower center", bbox_to_anchor=(0.23, 0.0), frameon=False, fontsize=10.5, labelcolor=INK
+    )
+    fig.text(
+        0.23, 0.915, "Coverage and efficiency", ha="center", va="center", fontsize=15, fontweight="bold", color=TITLE
+    )
+
+    # The right panel is Figure 8 of the paper, cropped from the PDF. It is scaled so that
+    # its title has the same size as the title of the left panel, and placed so that both
+    # titles sit at the same height.
+    paper_scale = 0.9
+    ax_paper = fig.add_axes((0.4775, 0.087, 0.55 * paper_scale, paper_scale))
+    ax_paper.imshow(plt.imread(OUT / "coverage-efficiency.png"))
+    ax_paper.axis("off")
+
+    save(fig, "first-order-evaluation.png")
+
+
 if __name__ == "__main__":
     figure_representations()
+    figure_first_order_evaluation()
     credal_model = build_toy_problem()
     # A query far from the training data, where the ensemble members disagree.
     figure_credal_ensembling(credal_model, torch.tensor([[-4.0, 4.25]]))
