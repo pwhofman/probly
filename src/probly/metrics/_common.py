@@ -19,6 +19,8 @@ from probly.representation.credal_set._common import (
     ProbabilityIntervalsCredalSet,
     SingletonCredalSet,
 )
+from probly.representation.distribution._common import Distribution, GaussianDistribution
+from probly.representation.sample._common import Sample
 from probly.utils import machine_epsilon
 
 if TYPE_CHECKING:
@@ -754,6 +756,36 @@ def spherical_loss_per_instance(y_prob: object, y_true: object) -> object:
     probabilities = cast("Any", _probabilities(y_prob))
     norm = (probabilities**2).sum(axis=-1, keepdims=True) ** 0.5
     return _expected_loss(1.0 - probabilities / norm, y_true)
+
+
+def squared_error_per_instance(y_pred: object, y_true: object) -> object:
+    """Compute the squared error ``(y_pred - y)^2`` of each point prediction.
+
+    Args:
+        y_pred: Point predictions of shape ``(n, ...)``, or a Gaussian distribution, whose mean is used.
+        y_true: Targets of the same shape. A trailing axis of size one may be missing on either side.
+
+    Returns:
+        The squared error of each prediction, of shape ``(n,)``. The errors of several outputs are summed.
+
+    Raises:
+        ValueError: If the shapes of the targets and predictions do not match.
+        TypeError: If ``y_pred`` is a sample of predictions or a distribution that is not Gaussian.
+    """
+    if isinstance(y_pred, Sample) or (
+        isinstance(y_pred, Distribution) and not isinstance(y_pred, GaussianDistribution)
+    ):
+        msg = f"The squared error needs point predictions or a Gaussian distribution, got {type(y_pred).__name__}."
+        raise TypeError(msg)
+    predicted = _floating(cast("Any", y_pred.mean if isinstance(y_pred, GaussianDistribution) else y_pred))
+    target = _asarray_like(predicted, y_true)
+    shape, target_shape = tuple(predicted.shape), tuple(target.shape)
+    # Checked here because (n, 1) and (n,) would broadcast to (n, n).
+    if target_shape not in (shape, (*shape, 1)) and (*target_shape, 1) != shape:
+        msg = f"Targets of shape {target_shape} do not match predictions of shape {shape}."
+        raise ValueError(msg)
+    errors = (predicted - target.reshape(shape)) ** 2
+    return errors.sum(axis=tuple(range(1, errors.ndim))) if errors.ndim > 1 else errors
 
 
 def log_loss(y_prob: object, y_true: object) -> object:

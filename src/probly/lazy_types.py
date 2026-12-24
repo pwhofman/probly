@@ -33,6 +33,8 @@ JAX_VALUE = (JAX_ARRAY, JAX_ARRAY_LIKE, JAX_TRACER)
 
 SKLEARN_MODULE = "sklearn.base.BaseEstimator"
 SKLEARN_CALIBRATED_CLASSIFIER_CV = "sklearn.calibration.CalibratedClassifierCV"
+SKLEARN_GAUSSIAN_PROCESS_CLASSIFIER = "sklearn.gaussian_process.GaussianProcessClassifier"
+SKLEARN_GAUSSIAN_PROCESS_REGRESSOR = "sklearn.gaussian_process.GaussianProcessRegressor"
 
 RIVER_ARF_CLASSIFIER = "river.forest.adaptive_random_forest.ARFClassifier"
 RIVER_ARF_REGRESSOR = "river.forest.adaptive_random_forest.ARFRegressor"

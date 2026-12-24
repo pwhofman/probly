@@ -19,10 +19,11 @@ from .ordinal import (
     OrdinalEntropyDecomposition,
     OrdinalVarianceDecomposition,
 )
-from .scoring_rule import SecondOrderScoringRuleDecomposition
+from .scoring_rule import SecondOrderScoringRuleDecomposition, scoring_rule_decomposition
 from .spectral import SpectralDecomposition
 from .variance import (
     CategoricalVarianceDecomposition,
+    PointSampleVarianceDecomposition,
     SecondOrderVarianceDecomposition,
 )
 from .wasserstein import SecondOrderWassersteinDecomposition
@@ -44,6 +45,7 @@ __all__ = [
     "LabelwiseBinaryVarianceDecomposition",
     "OrdinalEntropyDecomposition",
     "OrdinalVarianceDecomposition",
+    "PointSampleVarianceDecomposition",
     "SecondOrderEntropyDecomposition",
     "SecondOrderScoringRuleDecomposition",
     "SecondOrderVarianceDecomposition",
@@ -51,4 +53,5 @@ __all__ = [
     "SecondOrderZeroOneDecomposition",
     "SpectralDecomposition",
     "TotalDecomposition",
+    "scoring_rule_decomposition",
 ]

@@ -6,10 +6,10 @@ from jax import numpy as jnp
 
 from probly.representation.sample.jax import JaxSample
 
-from ._common import LogBase, expected_conditional_variance
+from ._common import LogBase, _point_sample_conditional_variance
 
 
-@expected_conditional_variance.register(JaxSample)
+@_point_sample_conditional_variance.register(JaxSample)
 def jax_sample_expected_conditional_variance(
     sample: JaxSample,
     base: LogBase = None,  # noqa: ARG001

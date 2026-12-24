@@ -6,10 +6,10 @@ import torch
 
 from probly.representation.sample.torch import TorchSample
 
-from ._common import LogBase, expected_conditional_variance
+from ._common import LogBase, _point_sample_conditional_variance
 
 
-@expected_conditional_variance.register(TorchSample)
+@_point_sample_conditional_variance.register(TorchSample)
 def torch_sample_expected_conditional_variance(
     sample: TorchSample,
     base: LogBase = None,  # noqa: ARG001

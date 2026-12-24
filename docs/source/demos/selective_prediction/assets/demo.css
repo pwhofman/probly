@@ -1,0 +1,495 @@
+/* The selective prediction demo (demo.js): satellite photos that an ensemble answers or abstains on. */
+
+.selective_prediction-demo {
+  /* the docs' tokens (brand.css, furo), with fallbacks for a page without them */
+  --sp-surface: var(--probly-surface, #ffffff);
+  --sp-raised: var(--probly-surface-raised, #f7f8fc);
+  --sp-border: var(--probly-border, #e2e6f3);
+  --sp-muted: var(--probly-text-muted, #5b6275);
+  --sp-text: var(--color-foreground-primary, #1a1c23);
+  --sp-shadow: var(--probly-shadow, 0 1px 2px rgba(20, 28, 60, 0.06), 0 4px 16px rgba(20, 28, 60, 0.06));
+  --sp-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --sp-accepted: #1e88e5;
+  --sp-rejected: #ff0d57;
+  --sp-faded: 0.4; /* the opacity of images it abstains on */
+
+  box-sizing: border-box;
+  clear: both;
+  margin: 1.5rem 0 0.75rem;
+  padding: 1rem 1.25rem 1.25rem;
+  border: 1px solid var(--sp-border);
+  border-radius: 14px;
+  background: var(--sp-surface);
+  box-shadow: var(--sp-shadow);
+  color: var(--sp-text);
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+body[data-theme="dark"] .selective_prediction-demo {
+  --sp-faded: 0.45;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .selective_prediction-demo {
+    --sp-faded: 0.45;
+  }
+}
+
+.selective_prediction-demo *,
+.selective_prediction-demo *::before {
+  box-sizing: border-box;
+}
+
+.selective_prediction-demo [hidden] {
+  display: none !important;
+}
+
+.selective_prediction-demo-fallback {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sp-muted {
+  color: var(--sp-muted);
+}
+
+/* -- controls ------------------------------------------------------------------------------------- */
+
+.sp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.6rem 1.25rem;
+}
+
+.sp-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+}
+
+.sp-group-name {
+  color: var(--sp-muted);
+  font-size: 0.82rem;
+}
+
+.sp-switch {
+  display: inline-flex;
+  height: 2.35rem;
+  padding: 3px;
+  border: 1px solid var(--sp-border);
+  border-radius: 999px;
+  background: var(--sp-raised);
+}
+
+.sp-option {
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--sp-muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 220ms var(--sp-ease), color 220ms var(--sp-ease);
+}
+
+.sp-option:hover {
+  color: var(--sp-text);
+}
+
+.sp-option[aria-pressed="true"] {
+  background: var(--sp-text);
+  color: var(--sp-surface);
+}
+
+.sp-option:focus-visible,
+.sp-tile:focus-visible,
+.sp-slider:focus-visible {
+  outline: 2px solid var(--sp-accepted);
+  outline-offset: 2px;
+}
+
+.sp-control {
+  margin: 1rem 0 0.9rem;
+  padding: 0.75rem 0.95rem 0.85rem;
+  border-radius: 9px;
+  background: var(--sp-raised);
+}
+
+.sp-control-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1.25rem;
+}
+
+.sp-control label {
+  font-weight: 600;
+}
+
+.sp-slider {
+  display: block;
+  width: 100%;
+  margin: 0.55rem 0 0.45rem;
+  accent-color: var(--sp-accepted);
+  cursor: pointer;
+}
+
+.sp-hint {
+  margin: 0;
+  color: var(--sp-muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+/* -- the numbers ---------------------------------------------------------------------------------- */
+
+.sp-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.sp-stat {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--sp-border);
+}
+
+.sp-stat-abstain {
+  border-color: var(--sp-rejected);
+}
+
+.sp-stat-answer {
+  border-color: var(--sp-accepted);
+}
+
+.sp-stat-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.sp-stat-value {
+  font-size: clamp(1.5rem, 6cqi, 2.4rem);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.sp-stat-note {
+  min-height: 1.2em;
+  color: var(--sp-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.sp-empty {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.95rem;
+  border: 1px dashed var(--sp-muted);
+  border-radius: 9px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+/* -- the images ----------------------------------------------------------------------------------- */
+
+.sp-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+@container (max-width: 46rem) {
+  .sp-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sp-heading {
+  margin: 0 0 0.5rem;
+  padding: 0; /* furo indents headings */
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.sp-tiles {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
+}
+
+@container (max-width: 30rem) {
+  .sp-tiles {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+
+  .sp-option {
+    padding: 0 0.65rem;
+  }
+}
+
+.sp-tile {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--sp-accepted); /* a frame around the image */
+  cursor: pointer;
+  transition: background 260ms var(--sp-ease);
+}
+
+.sp-image {
+  position: absolute;
+  inset: 2px;
+  border-radius: 4px;
+  background: center / cover no-repeat;
+  transition: opacity 260ms var(--sp-ease), filter 260ms var(--sp-ease);
+}
+
+.sp-tile.sp-off {
+  background: color-mix(in srgb, var(--sp-rejected) 55%, var(--sp-surface));
+}
+
+.sp-off .sp-image {
+  opacity: var(--sp-faded);
+  filter: grayscale(1);
+}
+
+/* what shows through a faded image is the surface, not the frame */
+.sp-off::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 4px;
+  background: var(--sp-surface);
+}
+
+.sp-tile.sp-undecided {
+  background: var(--sp-border);
+}
+
+/* a wrong prediction: a badge in the corner, which shows on any image */
+.sp-badge,
+.sp-legend .sp-key-wrong::before {
+  content: "\00d7";
+  border-radius: 50%;
+  background: var(--sp-text);
+  color: var(--sp-surface);
+  font-weight: 700;
+  text-align: center;
+}
+
+.sp-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 1rem;
+  height: 1rem;
+  box-shadow: 0 0 0 1.5px var(--sp-surface);
+  font-size: 0.8rem;
+  line-height: 0.95rem;
+}
+
+.sp-tile[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 2px solid var(--sp-muted);
+  border-radius: 8px;
+}
+
+.sp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin-top: 0.6rem;
+  color: var(--sp-muted);
+  font-size: 0.8rem;
+}
+
+.sp-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  margin-right: 0.4em;
+  border-radius: 3px;
+  background: var(--sp-key, transparent);
+}
+
+.sp-legend .sp-key-wrong::before {
+  width: 1.1em;
+  height: 1.1em;
+  line-height: 1.05em;
+}
+
+/* the row of photos unlike those it was trained on */
+.sp-strange {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--sp-border);
+}
+
+.sp-strange .sp-tiles {
+  margin-top: 0.7rem;
+}
+
+.sp-strange-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+/* -- the side: curve and chosen image -------------------------------------------------------------- */
+
+.sp-curve {
+  position: relative;
+}
+
+.sp-curve svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sp-curve text {
+  fill: var(--sp-muted);
+  font-size: 11px;
+}
+
+.sp-grid {
+  stroke: var(--sp-border);
+}
+
+.sp-line {
+  fill: none;
+  stroke: var(--sp-accepted);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.sp-line-rest {
+  stroke: var(--sp-muted);
+  opacity: 0.45;
+}
+
+.sp-target {
+  stroke: var(--sp-text);
+  stroke-dasharray: 4 4;
+}
+
+.sp-point {
+  fill: var(--sp-accepted);
+  stroke: var(--sp-surface);
+  stroke-width: 2;
+}
+
+.sp-cross {
+  stroke: var(--sp-muted);
+}
+
+.sp-tip {
+  position: absolute;
+  top: 0;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--sp-border);
+  border-radius: 7px;
+  background: var(--sp-surface);
+  box-shadow: var(--sp-shadow);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.sp-detail {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 0.2rem 0.9rem;
+  align-items: start;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--sp-border);
+}
+
+/* below the images, as on the demo's page in the docs, the curve and the chosen image share a row */
+@container (min-width: 34rem) and (max-width: 46rem) {
+  .sp-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 1.25rem;
+  }
+
+  .sp-side .sp-heading {
+    grid-column: 1 / -1;
+  }
+
+  .sp-side .sp-detail {
+    align-content: start;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
+.sp-detail .sp-tile {
+  width: 5rem;
+  cursor: default;
+}
+
+.sp-detail p {
+  margin: 0 0 0.4rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.sp-bars {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.15rem 0.6rem;
+  color: var(--sp-muted);
+  font-size: 0.78rem;
+}
+
+.sp-bar-track {
+  height: 0.5rem;
+  border-radius: 3px;
+  background: var(--sp-raised);
+}
+
+.sp-bar-fill {
+  height: 100%;
+  min-width: 1px;
+  border-radius: inherit;
+  background: var(--sp-muted);
+}
+
+.sp-bar-value {
+  text-align: right;
+}
+
+.sp-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selective_prediction-demo * {
+    transition: none !important;
+  }
+}

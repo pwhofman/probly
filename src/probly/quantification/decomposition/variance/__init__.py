@@ -2,10 +2,12 @@
 
 from ._common import (
     CategoricalVarianceDecomposition,
+    PointSampleVarianceDecomposition,
     SecondOrderVarianceDecomposition,
 )
 
 __all__ = [
     "CategoricalVarianceDecomposition",
+    "PointSampleVarianceDecomposition",
     "SecondOrderVarianceDecomposition",
 ]
