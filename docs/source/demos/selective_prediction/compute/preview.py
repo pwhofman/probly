@@ -56,7 +56,7 @@ main {{ max-width: 68rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }}
 </head>
 <body>
 <main>
-<h2>Knowing When Not to Answer</h2>
+<h2>Selective Prediction: Knowing When Not to Answer</h2>
 <div class="selective_prediction-demo" data-root=""></div>
 </main>
 <script>

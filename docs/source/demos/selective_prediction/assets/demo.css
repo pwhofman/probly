@@ -1,4 +1,4 @@
-/* The selective prediction demo (demo.js): handwritten digits that an ensemble answers or abstains on. */
+/* The selective prediction demo (demo.js): satellite photos that an ensemble answers or abstains on. */
 
 .selective_prediction-demo {
   /* the docs' tokens (brand.css, furo), with fallbacks for a page without them */
@@ -11,7 +11,7 @@
   --sp-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --sp-accepted: #1e88e5;
   --sp-rejected: #ff0d57;
-  --sp-faded: 0.38; /* the ink of digits it abstains on */
+  --sp-faded: 0.4; /* the opacity of images it abstains on */
 
   box-sizing: border-box;
   clear: both;
@@ -28,12 +28,12 @@
 }
 
 body[data-theme="dark"] .selective_prediction-demo {
-  --sp-faded: 0.62;
+  --sp-faded: 0.45;
 }
 
 @media (prefers-color-scheme: dark) {
   body:not([data-theme="light"]) .selective_prediction-demo {
-    --sp-faded: 0.62;
+    --sp-faded: 0.45;
   }
 }
 
@@ -44,6 +44,12 @@ body[data-theme="dark"] .selective_prediction-demo {
 
 .selective_prediction-demo [hidden] {
   display: none !important;
+}
+
+.selective_prediction-demo-fallback {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .sp-muted {
@@ -117,8 +123,15 @@ body[data-theme="dark"] .selective_prediction-demo {
   background: var(--sp-raised);
 }
 
+.sp-control-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1.25rem;
+}
+
 .sp-control label {
-  display: block;
   font-weight: 600;
 }
 
@@ -187,7 +200,7 @@ body[data-theme="dark"] .selective_prediction-demo {
   line-height: 1.45;
 }
 
-/* -- the digits ----------------------------------------------------------------------------------- */
+/* -- the images ----------------------------------------------------------------------------------- */
 
 .sp-main {
   display: grid;
@@ -203,6 +216,7 @@ body[data-theme="dark"] .selective_prediction-demo {
 
 .sp-heading {
   margin: 0 0 0.5rem;
+  padding: 0; /* furo indents headings */
   font-size: 0.86rem;
   font-weight: 600;
 }
@@ -229,37 +243,61 @@ body[data-theme="dark"] .selective_prediction-demo {
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--sp-accepted) 13%, var(--sp-surface));
-  color: var(--sp-accepted);
+  background: var(--sp-accepted); /* a frame around the image */
   cursor: pointer;
-  transition: background 260ms var(--sp-ease), color 260ms var(--sp-ease);
+  transition: background 260ms var(--sp-ease);
 }
 
-.sp-digit {
+.sp-image {
   position: absolute;
-  inset: 4%;
-  background: currentColor; /* the digit is a mask, so its ink follows the state */
-  -webkit-mask: var(--sp-image) center / contain no-repeat;
-  mask: var(--sp-image) center / contain no-repeat;
-  transition: opacity 260ms var(--sp-ease);
+  inset: 2px;
+  border-radius: 4px;
+  background: center / cover no-repeat;
+  transition: opacity 260ms var(--sp-ease), filter 260ms var(--sp-ease);
 }
 
 .sp-tile.sp-off {
-  background: color-mix(in srgb, var(--sp-rejected) 6%, var(--sp-surface));
-  color: var(--sp-rejected);
+  background: color-mix(in srgb, var(--sp-rejected) 55%, var(--sp-surface));
 }
 
-.sp-off .sp-digit {
+.sp-off .sp-image {
   opacity: var(--sp-faded);
+  filter: grayscale(1);
+}
+
+/* what shows through a faded image is the surface, not the frame */
+.sp-off::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 4px;
+  background: var(--sp-surface);
 }
 
 .sp-tile.sp-undecided {
-  background: var(--sp-raised);
-  color: var(--sp-muted);
+  background: var(--sp-border);
 }
 
-.sp-tile.sp-wrong {
-  box-shadow: inset 0 0 0 2px var(--sp-text);
+/* a wrong prediction: a badge in the corner, which shows on any image */
+.sp-badge,
+.sp-legend .sp-key-wrong::before {
+  content: "\00d7";
+  border-radius: 50%;
+  background: var(--sp-text);
+  color: var(--sp-surface);
+  font-weight: 700;
+  text-align: center;
+}
+
+.sp-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 1rem;
+  height: 1rem;
+  box-shadow: 0 0 0 1.5px var(--sp-surface);
+  font-size: 0.8rem;
+  line-height: 0.95rem;
 }
 
 .sp-tile[aria-pressed="true"]::after {
@@ -290,10 +328,29 @@ body[data-theme="dark"] .selective_prediction-demo {
 }
 
 .sp-legend .sp-key-wrong::before {
-  box-shadow: inset 0 0 0 2px var(--sp-text);
+  width: 1.1em;
+  height: 1.1em;
+  line-height: 1.05em;
 }
 
-/* -- the side: curve and chosen digit -------------------------------------------------------------- */
+/* the row of photos unlike those it was trained on */
+.sp-strange {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--sp-border);
+}
+
+.sp-strange .sp-tiles {
+  margin-top: 0.7rem;
+}
+
+.sp-strange-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+/* -- the side: curve and chosen image -------------------------------------------------------------- */
 
 .sp-curve {
   position: relative;
@@ -366,6 +423,26 @@ body[data-theme="dark"] .selective_prediction-demo {
   border-top: 1px solid var(--sp-border);
 }
 
+/* below the images, as on the demo's page in the docs, the curve and the chosen image share a row */
+@container (min-width: 34rem) and (max-width: 46rem) {
+  .sp-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 1.25rem;
+  }
+
+  .sp-side .sp-heading {
+    grid-column: 1 / -1;
+  }
+
+  .sp-side .sp-detail {
+    align-content: start;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
 .sp-detail .sp-tile {
   width: 5rem;
   cursor: default;
@@ -379,24 +456,28 @@ body[data-theme="dark"] .selective_prediction-demo {
 
 .sp-bars {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 2px;
-  height: 3.6rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.15rem 0.6rem;
+  color: var(--sp-muted);
+  font-size: 0.78rem;
 }
 
-.sp-bar-column {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  color: var(--sp-muted);
-  font-size: 0.72rem;
-  text-align: center;
+.sp-bar-track {
+  height: 0.5rem;
+  border-radius: 3px;
+  background: var(--sp-raised);
 }
 
 .sp-bar-fill {
-  min-height: 1px;
-  border-radius: 3px 3px 0 0;
+  height: 100%;
+  min-width: 1px;
+  border-radius: inherit;
   background: var(--sp-muted);
+}
+
+.sp-bar-value {
+  text-align: right;
 }
 
 .sp-said {
