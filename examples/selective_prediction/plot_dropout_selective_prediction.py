@@ -60,9 +60,8 @@ predictor = selective_predictor(representer(model, num_samples=100), selector=se
 
 
 def run(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    with torch.no_grad():
-        result = predictor.predict(torch.from_numpy(x).float())
-    return result.decision.probabilities.argmax(dim=-1).numpy(), result.accepted.numpy()
+    result = predictor.predict(torch.from_numpy(x).float())
+    return result.prediction.numpy(), result.accepted.numpy()
 
 
 prediction, accepted = run(X_test)

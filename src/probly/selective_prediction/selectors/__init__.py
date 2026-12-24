@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from probly.lazy_types import TORCH_TENSOR
 
-from ._common import Selector, SelectorName, _to_float64_numpy, selector, selector_registry
+from ._common import (
+    CoverageSelector,
+    RiskSelector,
+    Selector,
+    SelectorName,
+    ThresholdSelector,
+    _to_float64_numpy,
+    selector,
+    selector_registry,
+)
 
 
 @_to_float64_numpy.delayed_register(TORCH_TENSOR)
@@ -13,8 +22,11 @@ def _(_: type) -> None:
 
 
 __all__ = [
+    "CoverageSelector",
+    "RiskSelector",
     "Selector",
     "SelectorName",
+    "ThresholdSelector",
     "selector",
     "selector_registry",
 ]

@@ -78,6 +78,20 @@ def _gaussian_sample_expected_conditional_variance[A: NativeArray](
     return sample.samples.var.mean(0)
 
 
+@flexdispatch
+def _point_sample_conditional_variance(sample: Sample, base: LogBase = None) -> WeakArrayLike:
+    """Compute the aleatoric variance of a sample of point predictions, which is zero."""
+    msg = f"Expected conditional variance is not supported for distributions of type {type(sample)}."
+    raise NotImplementedError(msg)
+
+
+# The backends register the function above instead of the public one: a backend sample that holds Gaussians is also a
+# GaussianDistributionSample, so registering both types there makes the dispatch ambiguous.
+@expected_conditional_variance.register(Sample)
+def _sample_expected_conditional_variance(sample: Sample, base: LogBase = None) -> WeakArrayLike:
+    return _point_sample_conditional_variance(sample, base)
+
+
 @variance_of_conditional_mean.register(GaussianDistributionSample)
 def _gaussian_sample_variance_of_conditional_mean[A: NativeArray](
     sample: GaussianDistributionSample[GaussianDistribution[A]],

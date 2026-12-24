@@ -62,14 +62,14 @@ X_cal, y_cal = X_pool[:5000], y_pool[:5000]
 X_test, y_test = X_pool[5000:], y_pool[5000:]
 
 predictor = selective_predictor(
-    representer(cast(model, predictor_type="logit_classifier")), selector=selector(risk=risk, delta=delta)
+    representer(cast(model, predictor_type="logit_classifier")),
+    selector=selector(risk=risk, delta=delta, method="sgr"),
 )
-with torch.no_grad():
-    predictor.calibrate(torch.from_numpy(y_cal), X_cal)
-    result = predictor.predict(X_test)
+predictor.calibrate(torch.from_numpy(y_cal), X_cal)
+result = predictor.predict(X_test)
 
 accepted = result.accepted.numpy()
-wrong = result.decision.probabilities.argmax(dim=-1).numpy() != y_test
+wrong = result.prediction.numpy() != y_test
 print(f"target risk {risk:.2f}  threshold {predictor.selector.threshold:.3f}  bound {predictor.selector.bound:.3f}")
 print(f"test risk {wrong[accepted].mean():.3f}  test coverage {result.coverage:.3f}")
 
@@ -82,17 +82,16 @@ print(f"test risk {wrong[accepted].mean():.3f}  test coverage {result.coverage:.
 # with the SGR operating points on it. They stay below their targets, and the gap to the curve is the price of the
 # guarantee.
 
-with torch.no_grad():
-    pooled = predictor.predict(X_pool)
+pooled = predictor.predict(X_pool)
 kappa = pooled.uncertainty.numpy()
-errors = (pooled.decision.probabilities.argmax(dim=-1).numpy() != y_pool).astype(float)
+errors = (pooled.prediction.numpy() != y_pool).astype(float)
 cal, test = np.arange(5000), np.arange(5000, len(kappa))
 
 target_risks = [0.02, 0.025, 0.03, 0.04, 0.05]
 points = []
 print(f"{'target':>7} {'test risk':>9} {'test cov':>8}")
 for r in target_risks:
-    rule = selector(risk=r, delta=delta).calibrate(kappa[cal], errors[cal])
+    rule = selector(risk=r, delta=delta, method="sgr").calibrate(kappa[cal], errors[cal])
     mask = rule.select(kappa[test])
     points.append((mask.mean(), errors[test][mask].mean()))
     print(f"{r:7.3f} {points[-1][1]:9.3f} {points[-1][0]:8.3f}")
@@ -110,3 +109,32 @@ ax.set_ylim(0, 1.1 * errors[test].mean())
 ax.legend(loc="upper left")
 plt.tight_layout()
 plt.show()
+
+# %%
+# Comparison with Learn then Test
+# -------------------------------
+#
+# Without ``method``, the risk selector uses Learn then Test :cite:`angelopoulosLearnThenTest2021`, which aims at the
+# same guarantee. SGR splits ``delta`` over the ``log2(n)`` steps of its search, Learn then Test over fewer sequences of
+# tests. SGR also starts at the median, and after a failed test it only tries stricter thresholds, so with little data
+# it can miss a larger set of accepted instances that would pass. The table shows the mean test coverage over random calibration
+# sets of ``n`` instances, where a set for which no threshold can be certified counts as coverage 0.
+
+
+def mean_coverage(n: int, method: str, repetitions: int = 50) -> float:
+    coverages = []
+    for seed in range(repetitions):
+        subset = np.random.default_rng(seed).choice(cal, size=n, replace=False)
+        rule = selector(risk=0.04, delta=0.1, method=method)
+        try:
+            rule.calibrate(kappa[subset], errors[subset])
+        except ValueError:  # nothing certified, so everything is rejected
+            coverages.append(0.0)
+        else:
+            coverages.append(rule.select(kappa[test]).mean())
+    return float(np.mean(coverages))
+
+
+print(f"{'n':>5} {'SGR':>6} {'LTT':>6}")
+for n in [100, 200, 500, 1000, 4000]:
+    print(f"{n:5d} {mean_coverage(n, 'sgr'):6.3f} {mean_coverage(n, 'learn_then_test'):6.3f}")

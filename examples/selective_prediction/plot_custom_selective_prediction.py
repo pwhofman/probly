@@ -138,7 +138,7 @@ print(f"same selection: {np.array_equal(by_hand, accepted)}")
 
 xx, yy = np.meshgrid(np.linspace(-3.0, 4.0, 300), np.linspace(-2.5, 3.0, 300))
 grid_result = predictor.predict(np.c_[xx.ravel(), yy.ravel()])
-grid_prediction = grid_result.decision.probabilities.argmax(axis=-1)
+grid_prediction = grid_result.prediction
 
 panels = [
     ("Normal prediction", grid_prediction, np.ones_like(accepted)),

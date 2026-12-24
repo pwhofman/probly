@@ -11,11 +11,17 @@ from probly.calibrator import calibrate
 from probly.decider import categorical_from_mean
 from probly.evaluation.selective_prediction import evaluate_selective_prediction
 from probly.method import cast
-from probly.metrics import brier_loss_per_instance, log_loss_per_instance, zero_one_loss_per_instance
+from probly.metrics import (
+    brier_loss_per_instance,
+    log_loss_per_instance,
+    squared_error_per_instance,
+    zero_one_loss_per_instance,
+)
 from probly.predictor import RepresentationPredictor, predict
 from probly.quantification import (
     EpistemicUncertainty,
     SecondOrderScoringRuleDecomposition,
+    SecondOrderVarianceDecomposition,
     SecondOrderZeroOneDecomposition,
     TotalUncertainty,
     quantify,
@@ -32,6 +38,8 @@ from probly.representation.distribution.numpy_gaussian import (
     NumpyGaussianDistribution,
     NumpyGaussianDistributionSample,
 )
+from probly.representation.representation import Representation
+from probly.representation.sample.numpy import NumpySample
 from probly.representer import Representer, representer
 from probly.selective_prediction import (
     SelectivePrediction,
@@ -121,7 +129,9 @@ def test_infinite_thresholds_accept_all_or_none(threshold: float, coverage: floa
 
 
 def test_coverage_of_empty_batch_is_nan() -> None:
-    result = SelectivePrediction(decision=None, uncertainty=np.zeros(0), accepted=np.zeros(0, dtype=bool))
+    result = SelectivePrediction(
+        prediction=None, decision=None, uncertainty=np.zeros(0), accepted=np.zeros(0, dtype=bool)
+    )
 
     assert np.isnan(result.coverage)
 
@@ -238,19 +248,19 @@ def test_notion_missing_from_decomposition_raises() -> None:
         predictor.predict(None)
 
 
-@pytest.mark.parametrize(
-    "kwargs", [{}, {"loss": None}, {"loss": lambda d, y: (d - y) ** 2}], ids=["default", "none", "function"]
-)
-def test_named_notion_without_a_scoring_rule_decomposition_raises(kwargs: dict[str, Any]) -> None:
+class _UnknownRepresentation(Representation):
+    """Representation without a registered decomposition."""
+
+
+def test_named_notion_of_an_unsupported_representation_raises() -> None:
     predictor = selective_predictor(
-        representer(_RepresentationModel(_regression_sample())),
+        representer(_RepresentationModel(_UnknownRepresentation())),
         selector=make_selector(threshold=1.0),
         decider=lambda rep: rep,
-        **kwargs,
     )
 
     with pytest.raises(
-        NotImplementedError, match=r"zero_one_loss_per_instance is not supported for NumpyGaussianDistributionSample"
+        NotImplementedError, match="zero_one_loss_per_instance is not supported for _UnknownRepresentation"
     ):
         predictor.predict(None)
 
@@ -355,10 +365,13 @@ def test_brier_loss_gives_its_scoring_rule_decomposition() -> None:
     )
 
 
-def test_no_loss_uses_the_zero_one_decomposition() -> None:
+def test_custom_decider_does_not_change_the_criterion() -> None:
+    # The class indices are no class distribution, but the representation is one, so its decomposition stays.
     sample = _random_ensemble_sample()
     result = selective_predictor(
-        representer(_RepresentationModel(sample)), selector=make_selector(threshold=0.5, notion="epistemic"), loss=None
+        representer(_RepresentationModel(sample)),
+        selector=make_selector(threshold=0.5, notion="epistemic"),
+        decider=lambda rep: rep.sample_mean().probabilities.argmax(-1),
     ).predict(None)
 
     np.testing.assert_allclose(result.uncertainty, SecondOrderZeroOneDecomposition(sample).epistemic)
@@ -386,11 +399,12 @@ def test_dirichlet_rejects_other_losses() -> None:
         predictor.predict(None)
 
 
-def test_default_loss_is_zero_one() -> None:
-    assert (
-        selective_predictor(representer(_model()), selector=make_selector(threshold=0.2)).loss
-        is zero_one_loss_per_instance
-    )
+def test_default_loss_of_a_categorical_decision_is_zero_one() -> None:
+    default = selective_predictor(representer(_model()))
+    explicit = selective_predictor(representer(_model()), loss=zero_one_loss_per_instance)
+
+    assert default.loss is None
+    assert default.evaluate(_LABELS, None) == explicit.evaluate(_LABELS, None)
 
 
 @pytest.mark.parametrize("loss", [zero_one_loss_per_instance, log_loss_per_instance, brier_loss_per_instance])
@@ -529,8 +543,8 @@ def test_pipeline_calibrate_with_labels_matches_selector_on_losses() -> None:
 
 def test_pipeline_losses_follow_the_decision_not_the_ground_truth_class_index() -> None:
     # The decision is class 0 for every instance, so a target of 1 is an error and a target of 0 is not.
-    sp = selective_predictor(representer(_model()), selector=make_selector(risk=0.99, delta=0.5))
-    losses = _losses(sp, sp.representer.represent(None), np.array([1, 1, 0, 0]))
+    sp = selective_predictor(representer(_model()), selector=make_selector(threshold=0.5))
+    losses = _losses(sp, sp.predict(None).decision, np.array([1, 1, 0, 0]))
     np.testing.assert_array_equal(losses, [1.0, 1.0, 0.0, 0.0])
 
 
@@ -570,9 +584,12 @@ def test_pipeline_calibrate_without_input_raises() -> None:
     assert model.calls == 0
 
 
-def test_risk_rule_needs_a_task_loss_at_construction() -> None:
-    with pytest.raises(TypeError, match=r"^selector\(risk=.*\) needs losses"):
-        selective_predictor(representer(_model()), selector=make_selector(risk=0.5, delta=0.5), loss=None)
+def test_risk_rule_on_squared_errors_raises() -> None:
+    sp = selective_predictor(
+        representer(_RepresentationModel(_regression_sample())), selector=make_selector(risk=0.5, delta=0.5)
+    )
+    with pytest.raises(ValueError, match="binary"):
+        sp.calibrate(np.array([0.5, 1.0, 2.0]), None)
 
 
 def test_pipeline_non_binary_loss_is_rejected_by_sgr() -> None:
@@ -602,9 +619,9 @@ def test_pipeline_scoring_rule_on_a_regression_decision_raises() -> None:
     sp = selective_predictor(
         representer(_RepresentationModel(_regression_sample())),
         selector=make_selector(risk=0.5, delta=0.5, notion=lambda r: quantify(r).total),
-        decider=lambda r: r,
+        loss=zero_one_loss_per_instance,
     )
-    with pytest.raises(TypeError, match="A scoring rule needs a categorical decision, got NumpyGaussianDistribution"):
+    with pytest.raises(TypeError, match="A scoring rule needs a categorical decision, got ndarray"):
         sp.calibrate(np.zeros(3, dtype=int), None)
 
 
@@ -672,12 +689,23 @@ def test_custom_uncalibrated_selector_raises_before_the_forward_pass() -> None:
     assert model.calls == 0
 
 
-def test_reassigned_selector_that_needs_losses_meets_loss_none_in_calibrate() -> None:
-    sp = selective_predictor(representer(_model()), loss=None)
-    sp.selector = make_selector(risk=0.5, delta=0.5)
+@pytest.mark.parametrize("method", ["calibrate", "evaluate"])
+def test_no_loss_is_chosen_for_a_custom_decision(method: str) -> None:
+    # The squared error of class indices would depend on the order of the classes.
+    sp = selective_predictor(
+        representer(_model()),
+        selector=make_selector(risk=0.5, delta=0.5) if method == "calibrate" else make_selector(threshold=0.3),
+        decider=lambda rep: rep.probabilities.argmax(-1),
+    )
 
-    with pytest.raises(TypeError, match=r"needs losses, but loss is None"):
-        sp.calibrate(np.zeros(4, dtype=int), None)
+    with pytest.raises(TypeError, match=r"No loss can be chosen for the ndarray .* custom decider.*Pass loss"):
+        getattr(sp, method)(np.zeros(4, dtype=int), None)
+
+
+def test_custom_decider_with_a_categorical_decision_needs_no_loss() -> None:
+    sp = selective_predictor(representer(_model()), decider=lambda rep: rep)
+
+    assert sp.evaluate(_LABELS, None)["risk@1"] == 0.5
 
 
 def test_criterion_with_extra_axes_hint_names_the_predictor_type() -> None:
@@ -766,11 +794,13 @@ def test_base_that_is_not_a_representer_is_rejected_at_construction(base: Any) -
         selective_predictor(base, selector=make_selector(coverage=0.5))
 
 
-def test_evaluate_without_loss_suggests_a_loss() -> None:
-    sp = selective_predictor(representer(_model()), loss=None)
+def test_explicit_squared_error_does_not_apply_to_a_classifier() -> None:
+    sp = selective_predictor(
+        representer(_model()), selector=make_selector(threshold=0.5), loss=squared_error_per_instance
+    )
 
-    with pytest.raises(TypeError, match=r"^evaluate needs losses\. Pass a scoring rule or a function loss\.$"):
-        sp.evaluate(np.zeros(4, dtype=int), None)
+    with pytest.raises(NotImplementedError, match="squared_error_per_instance is not supported for"):
+        sp.predict(None)
 
 
 def test_criterion_that_is_not_an_array_is_rejected_by_predict_and_evaluate() -> None:
@@ -987,14 +1017,91 @@ def test_evaluate_risk_is_nan_if_nothing_is_accepted() -> None:
     assert np.isnan(result["selected:risk"])
 
 
-def test_evaluate_needs_losses_before_the_forward_pass() -> None:
-    model = _CountingModel(create_categorical_distribution(PROBABILITIES))
+# Regression.
 
-    with pytest.raises(TypeError, match="evaluate needs losses"):
-        selective_predictor(representer(model), selector=make_selector(threshold=0.5), loss=None).evaluate(
-            _LABELS, None
-        )
-    assert model.calls == 0
+
+@pytest.mark.parametrize("notion", ["total", "aleatoric", "epistemic"])
+def test_gaussian_sample_needs_no_custom_functions(notion: str) -> None:
+    sample = _regression_sample()
+    y = np.array([0.0, 1.0, 2.0])
+    sp = selective_predictor(
+        representer(_RepresentationModel(sample)), selector=make_selector(threshold=1.0, notion=notion)
+    )
+
+    out = sp.predict(None)
+
+    np.testing.assert_allclose(out.uncertainty, SecondOrderVarianceDecomposition(sample)[notion])
+    np.testing.assert_allclose(out.decision, [1.0, 1.0, 2.25])
+    assert out.prediction is out.decision
+    assert sp.evaluate(y, None)["risk@1"] == pytest.approx(np.mean([1.0, 0.0, 0.0625]))
+
+
+def test_single_gaussian_gives_the_total_uncertainty_only() -> None:
+    gaussian = NumpyGaussianDistribution(mean=np.array([0.0, 1.0]), var=np.array([0.5, 2.0]))
+    model = _RepresentationModel(gaussian)
+
+    out = selective_predictor(representer(model), selector=make_selector(threshold=1.0)).predict(None)
+
+    np.testing.assert_allclose(out.uncertainty, [0.5, 2.0])
+    np.testing.assert_allclose(out.decision, [0.0, 1.0])
+    with pytest.raises(KeyError, match="has no EpistemicUncertainty"):
+        selective_predictor(representer(model), selector=make_selector(threshold=1.0, notion="epistemic")).predict(None)
+
+
+_POINTS = np.random.default_rng(0).normal(size=(20, 5, 3))  # 20 instances, 5 members and 3 outputs.
+
+
+@pytest.mark.parametrize("num_outputs", [0, 1, 3], ids=["no output axis", "one output", "three outputs"])
+def test_point_sample_sums_the_variances_and_errors_of_its_outputs(num_outputs: int) -> None:
+    points = _POINTS[..., :num_outputs] if num_outputs else _POINTS[..., 0]
+    y = np.zeros((20, 3)) if num_outputs == 3 else np.zeros(20)
+    sp = selective_predictor(
+        representer(_RepresentationModel(NumpySample(array=points, sample_axis=1))),
+        selector=make_selector(threshold=1.0),
+    )
+    variances, errors = points.var(axis=1), points.mean(axis=1) ** 2
+    if num_outputs:
+        variances, errors = variances.sum(-1), errors.sum(-1)
+
+    out = sp.predict(None)
+
+    np.testing.assert_allclose(out.uncertainty, variances)
+    np.testing.assert_allclose(out.decision, points.mean(axis=1))
+    assert sp.evaluate(y, None)["risk@1"] == pytest.approx(errors.mean())
+    sp.selector = make_selector(threshold=1.0, notion="epistemic")
+    np.testing.assert_allclose(sp.predict(None).uncertainty, variances)
+    sp.selector = make_selector(threshold=1.0, notion="aleatoric")
+    with pytest.raises(KeyError, match="has no AleatoricUncertainty"):
+        sp.predict(None)
+
+
+def test_empty_regression_batch_gives_an_empty_result() -> None:
+    sample = NumpySample(array=_POINTS[:0], sample_axis=1)
+
+    out = selective_predictor(representer(_RepresentationModel(sample)), selector=make_selector(threshold=1.0)).predict(
+        None
+    )
+
+    assert out.uncertainty.shape == (0,)
+
+
+def test_regression_with_a_tolerance_loss_supports_the_risk_rule() -> None:
+    # The function loss does not induce a decomposition, so the variance stays the criterion.
+    sp = selective_predictor(
+        representer(_RepresentationModel(NumpySample(array=_POINTS[..., 0], sample_axis=1))),
+        selector=make_selector(risk=0.9, delta=0.5),
+        loss=lambda d, y: abs(d - y) > 0.5,
+    ).calibrate(np.zeros(20), None)
+
+    np.testing.assert_allclose(sp.predict(None).uncertainty, _POINTS[..., 0].var(axis=1))
+
+
+def test_classifier_taken_for_a_regression_model_gets_a_hint() -> None:
+    sp = selective_predictor(representer(_RepresentationModel(NumpySample(array=_POINTS, sample_axis=1))))
+
+    with pytest.raises(ValueError, match=r"shape \(20,\) do not match predictions of shape \(20, 3\)") as info:
+        sp.evaluate(np.zeros(20, dtype=int), None)
+    assert any("predictor_type='logit_classifier'" in note for note in info.value.__notes__)
 
 
 def test_evaluate_rejects_losses_of_another_length() -> None:
@@ -1068,3 +1175,190 @@ def test_object_registered_to_the_protocol_gets_the_pipeline() -> None:
     result = predict(Registered(), None)
 
     np.testing.assert_array_equal(result.accepted, MAX_PROB_COMPLEMENTS <= 0.3)
+
+
+# The prediction.
+
+
+def test_prediction_is_the_most_probable_class_of_a_categorical_decision() -> None:
+    result = selective_predictor(representer(_model()), selector=make_selector(threshold=0.3)).predict(None)
+
+    np.testing.assert_array_equal(result.prediction, PROBABILITIES.argmax(-1))
+    np.testing.assert_allclose(result.decision.probabilities, PROBABILITIES)
+
+
+def test_prediction_is_the_decision_if_it_is_not_categorical() -> None:
+    sp = selective_predictor(
+        representer(_model()),
+        selector=make_selector(threshold=0.3),
+        decider=lambda r: r.probabilities[:, 1],
+    )
+    result = sp.predict(None)
+
+    assert result.prediction is result.decision
+
+
+class _LabeledModel(_RepresentationModel):
+    """Stub classifier that carries its class labels like a scikit-learn one, in an order that is not sorted."""
+
+    classes_ = np.array(["dog", "cat"])
+
+
+def test_labels_are_mapped_through_classes() -> None:
+    sp = selective_predictor(
+        representer(_LabeledModel(create_categorical_distribution(PROBABILITIES))),
+        selector=make_selector(risk=0.9, delta=0.5),
+    )
+    reference = selective_predictor(representer(_model()), selector=make_selector(risk=0.9, delta=0.5))
+    names = _LabeledModel.classes_[_LABELS]
+
+    assert sp.calibrate(names, None).selector.threshold == reference.calibrate(_LABELS, None).selector.threshold
+    assert sp.evaluate(names, None) == pytest.approx(reference.evaluate(_LABELS, None))
+    np.testing.assert_array_equal(sp.predict(None).prediction, ["dog"] * 4)
+    with pytest.raises(ValueError, match=r"not in the classes_ of the model: \['bird'\]"):
+        sp.evaluate(np.array(["dog", "cat", "bird", "dog"]), None)
+
+
+def test_classes_that_do_not_describe_a_custom_decision_are_ignored() -> None:
+    three = np.array([[0.1, 0.2, 0.7]] * 4)
+    sp = selective_predictor(
+        representer(_LabeledModel(create_categorical_distribution(PROBABILITIES))),
+        selector=make_selector(threshold=0.5),
+        decider=lambda _r: create_categorical_distribution(three),
+    )
+
+    np.testing.assert_array_equal(sp.predict(None).prediction, [2, 2, 2, 2])
+
+
+def test_function_loss_receives_the_original_labels() -> None:
+    names = _LabeledModel.classes_[_LABELS]
+    seen = []
+
+    def loss(decision: Any, y: np.ndarray) -> np.ndarray:  # noqa: ANN401
+        seen.append(y)
+        return _cost(decision, np.where(y == "dog", 0, 1))
+
+    sp = selective_predictor(representer(_LabeledModel(create_categorical_distribution(PROBABILITIES))), loss=loss)
+    sp.evaluate(names, None)
+
+    assert seen[0] is names
+
+
+# Batching.
+
+_RNG = np.random.default_rng(0)
+_MEMBERS = _RNG.dirichlet(np.ones(3), size=(200, 5))
+_MEMBER_LABELS = _RNG.integers(0, 3, 200)
+
+
+class _MembersRepresenter(Representer):
+    """Representer whose input holds the member probabilities, scaled by a weight per instance."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda x: x)
+        self.seen: list[tuple[Any, ...]] = []
+
+    @override
+    def represent(self, x: np.ndarray, weights: np.ndarray | None = None, mode: str = "m") -> Any:
+        self.seen.append((len(x), None if weights is None else len(weights), mode))
+        if weights is not None:
+            x = x ** weights[:, None, None]
+            x = x / x.sum(-1, keepdims=True)
+        return NumpyCategoricalDistributionSample(array=NumpyProbabilityCategoricalDistribution(x), sample_axis=1)
+
+
+@pytest.mark.parametrize("batch_size", [1, 37, 200, 1000])
+def test_batched_prediction_equals_the_unbatched_one(batch_size: int) -> None:
+    base = _MembersRepresenter()
+    sp = selective_predictor(base, selector=make_selector(threshold=0.05, notion="epistemic"))
+    whole = sp.predict(_MEMBERS)
+    base.seen.clear()
+
+    for batched in (sp.predict(_MEMBERS, batch_size=batch_size), predict(sp, _MEMBERS, batch_size=batch_size)):
+        assert type(batched.decision) is type(whole.decision)
+        np.testing.assert_array_equal(batched.prediction, whole.prediction)
+        np.testing.assert_array_equal(batched.decision.probabilities, whole.decision.probabilities)
+        np.testing.assert_array_equal(batched.uncertainty, whole.uncertainty)
+        np.testing.assert_array_equal(batched.accepted, whole.accepted)
+    assert len(base.seen) == 2 * -(-200 // batch_size)
+
+
+def test_batched_calibration_and_evaluation_equal_the_unbatched_ones() -> None:
+    whole, batched = (
+        selective_predictor(_MembersRepresenter(), selector=make_selector(risk=0.8, delta=0.2)) for _ in range(2)
+    )
+    whole.calibrate(_MEMBER_LABELS, _MEMBERS)
+    batched.calibrate(_MEMBER_LABELS, _MEMBERS, batch_size=7)
+
+    assert batched.selector.threshold == whole.selector.threshold
+    assert batched.evaluate(_MEMBER_LABELS, _MEMBERS, batch_size=7) == whole.evaluate(_MEMBER_LABELS, _MEMBERS)
+
+
+def test_batching_cuts_keyword_arrays_and_passes_other_keywords_whole() -> None:
+    base = _MembersRepresenter()
+    sp = selective_predictor(base, selector=make_selector(threshold=0.3))
+    weights = np.linspace(0.5, 2.0, 200)
+    whole = sp.predict(_MEMBERS, weights=weights, mode="k")
+    base.seen.clear()
+
+    batched = sp.predict(_MEMBERS, weights=weights, mode="k", batch_size=64)
+
+    assert base.seen == [(64, 64, "k"), (64, 64, "k"), (64, 64, "k"), (8, 8, "k")]
+    np.testing.assert_array_equal(batched.uncertainty, whole.uncertainty)
+    by_keyword = sp.predict(x=_MEMBERS, weights=weights, batch_size=64)
+    np.testing.assert_array_equal(by_keyword.uncertainty, whole.uncertainty)
+
+
+def test_batching_an_empty_input_gives_an_empty_result() -> None:
+    sp = selective_predictor(_MembersRepresenter(), selector=make_selector(threshold=0.3))
+
+    result = sp.predict(_MEMBERS[:0], batch_size=8)
+
+    assert result.uncertainty.shape == (0,)
+    assert np.isnan(result.coverage)
+
+
+@pytest.mark.parametrize("batch_size", [0, -1, 2.5, True])
+def test_batch_size_must_be_a_positive_integer(batch_size: Any) -> None:  # noqa: ANN401
+    sp = selective_predictor(_MembersRepresenter(), selector=make_selector(threshold=0.3))
+    with pytest.raises(ValueError, match="batch_size must be a positive integer"):
+        sp.predict(_MEMBERS, batch_size=batch_size)
+
+
+@pytest.mark.parametrize("inputs", [(), (_MEMBERS.tolist(),)])
+def test_batch_size_needs_an_array_as_first_input(inputs: tuple[Any, ...]) -> None:
+    sp = selective_predictor(_MembersRepresenter(), selector=make_selector(threshold=0.3))
+    with pytest.raises(TypeError, match="batch_size needs the first input to be an array"):
+        sp.predict(*inputs, batch_size=10)
+
+
+# Evaluating a prediction.
+
+
+def test_evaluate_of_a_prediction_does_not_run_the_model() -> None:
+    base = _MembersRepresenter()
+    sp = selective_predictor(base, selector=make_selector(coverage=0.7)).calibrate(None, _MEMBERS)
+    out = sp.predict(_MEMBERS)
+    expected = sp.evaluate(_MEMBER_LABELS, _MEMBERS)
+    base.seen.clear()
+
+    assert sp.evaluate(_MEMBER_LABELS, prediction=out) == expected
+    assert base.seen == []
+
+
+def test_evaluate_uses_the_acceptance_of_the_prediction() -> None:
+    sp = selective_predictor(representer(_model()), selector=make_selector(threshold=0.3))
+    out = sp.predict(None)
+    sp.selector = make_selector(coverage=0.5)
+
+    assert sp.evaluate(_LABELS, prediction=out)["selected:coverage"] == out.coverage == 0.5
+
+
+def test_evaluate_takes_inputs_or_a_prediction() -> None:
+    sp = selective_predictor(representer(_model()), selector=make_selector(threshold=0.3))
+    out = sp.predict(None)
+
+    with pytest.raises(TypeError, match="not both"):
+        sp.evaluate(_LABELS, None, prediction=out)
+    with pytest.raises(TypeError, match="must be a SelectivePrediction"):
+        sp.evaluate(_LABELS, prediction=out.uncertainty)

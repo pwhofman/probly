@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
-from probly.quantification.decomposition.decomposition import AdditiveDecomposition
+from probly.quantification.decomposition.decomposition import (
+    AdditiveDecomposition,
+    CachingDecomposition,
+    EpistemicTotalDecomposition,
+)
 from probly.quantification.measure.ordinal._common import (
     categorical_variance_aleatoric,
     categorical_variance_total,
@@ -48,6 +52,23 @@ class SecondOrderVarianceDecomposition[T](AdditiveDecomposition[T, T, T]):
     def _epistemic(self) -> T:
         """The epistemic variance (variance of the means over the ensemble/samples)."""
         return variance_of_conditional_mean(self.distribution, base=self.base)  # ty:ignore[invalid-return-type]
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True, repr=False)
+class PointSampleVarianceDecomposition[T](EpistemicTotalDecomposition[T, T], CachingDecomposition):
+    """Variance decomposition for a sample of point predictions, such as the members of a regression ensemble.
+
+    A point prediction says nothing about the noise of the target, so there is no aleatoric component. The variance of
+    the predictions across the members is the epistemic uncertainty and thus all of the total uncertainty.
+    """
+
+    distribution: SecondOrderDistributionLike
+
+    @override
+    @property
+    def _epistemic(self) -> T:
+        """The epistemic variance (variance of the point predictions over the ensemble/samples)."""
+        return variance_of_conditional_mean(self.distribution)  # ty:ignore[invalid-return-type]
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, repr=False)

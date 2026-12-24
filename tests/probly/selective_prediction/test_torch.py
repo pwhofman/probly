@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from flextype import registry_pickle
 import numpy as np
 import pytest
 
@@ -15,7 +16,7 @@ from probly.decider import categorical_from_maximin  # noqa: E402
 from probly.method import cast  # noqa: E402
 from probly.metrics import log_loss_per_instance  # noqa: E402
 from probly.predictor import RepresentationPredictor  # noqa: E402
-from probly.quantification import SecondOrderZeroOneDecomposition, quantify  # noqa: E402
+from probly.quantification import SecondOrderVarianceDecomposition, SecondOrderZeroOneDecomposition, quantify  # noqa: E402
 from probly.representation.distribution import (  # noqa: E402
     CategoricalDistribution,
     CategoricalDistributionSample,
@@ -361,19 +362,22 @@ def test_coverage_selector_pipeline_calibrates_ensemble() -> None:
 
 
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
-def test_sgr_selector_calibrates_torch_uncertainty_and_losses(dtype: torch.dtype) -> None:
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
+def test_risk_selector_calibrates_torch_uncertainty_and_losses(dtype: torch.dtype, method: str) -> None:
     generator = torch.Generator().manual_seed(0)
     kappa = torch.rand(400, generator=generator, dtype=torch.float64).to(dtype)
     losses = (torch.rand(400, generator=generator) < 0.2 * kappa.double() ** 2).to(dtype)
     kappa.requires_grad_()
-    selector = make_selector(risk=0.1, delta=0.2).calibrate(kappa, losses)
-    expected = make_selector(risk=0.1, delta=0.2).calibrate(kappa.detach().double().numpy(), losses.double().numpy())
+    selector = make_selector(risk=0.1, delta=0.2, method=method).calibrate(kappa, losses)
+    expected = make_selector(risk=0.1, delta=0.2, method=method).calibrate(
+        kappa.detach().double().numpy(), losses.double().numpy()
+    )
     assert selector.threshold == expected.threshold
     np.testing.assert_equal(selector.bound, expected.bound)
     assert selector.select(kappa.detach()).dtype == torch.bool
 
 
-def test_sgr_selector_pipeline_calibrates_ensemble_with_targets() -> None:
+def test_risk_selector_pipeline_calibrates_ensemble_with_targets() -> None:
     model = _ensemble_model()
     x_cal = torch.randn(300, 4)
     with torch.no_grad():
@@ -469,3 +473,200 @@ def test_error_note_names_the_torch_representation() -> None:
             representer(_ensemble_model()), selector=make_selector(threshold=0.5, notion=notion)
         ).predict(torch.randn(8, 4))
     assert "notion receives the representation (TorchSample), not the model output" in info.value.__notes__[0]
+
+
+def test_prediction_is_the_class_index() -> None:
+    result = selective_predictor(representer(_ensemble_model()), selector=make_selector(threshold=0.5)).predict(
+        torch.randn(20, 4)
+    )
+
+    assert torch.equal(result.prediction, result.decision.probabilities.argmax(dim=-1))
+    assert result.prediction[result.accepted].shape == (int(result.accepted.sum()),)
+
+
+def test_torch_model_with_classes_predicts_its_labels() -> None:
+    model = cast(_classifier_base(), predictor_type="logit_classifier")
+    model.classes_ = np.array(["a", "b", "c"])
+    x = torch.randn(20, 4)
+    sp = selective_predictor(representer(model), selector=make_selector(threshold=0.5))
+
+    result = sp.predict(x)
+
+    np.testing.assert_array_equal(result.prediction, model.classes_[result.decision.probabilities.argmax(-1).numpy()])
+    assert sp.evaluate(result.prediction, x)["risk@1"] == 0.0
+
+
+def test_torch_batched_results_equal_the_unbatched_ones() -> None:
+    model = _ensemble_model()
+    x, y = torch.randn(100, 4), torch.randint(0, 3, (100,))
+    sp = selective_predictor(representer(model), selector=make_selector(coverage=0.7, notion="epistemic"))
+    threshold = sp.calibrate(None, x).selector.threshold
+
+    assert sp.calibrate(None, x, batch_size=33).selector.threshold == pytest.approx(threshold, abs=1e-6)
+    sp.selector = make_selector(threshold=0.05, notion="epistemic")
+    whole, metrics = sp.predict(x), sp.evaluate(y, x)
+    batched = sp.predict(x, batch_size=33)
+
+    assert type(batched.decision) is type(whole.decision)
+    assert torch.equal(batched.prediction, whole.prediction)
+    assert torch.equal(batched.accepted, whole.accepted)
+    torch.testing.assert_close(batched.decision.probabilities, whole.decision.probabilities, atol=1e-6, rtol=0)
+    torch.testing.assert_close(batched.uncertainty, whole.uncertainty, atol=1e-6, rtol=0)
+    assert sp.evaluate(y, x, batch_size=33) == pytest.approx(metrics, abs=1e-6)
+
+
+@pytest.mark.parametrize("training", [True, False])
+def test_no_gradients_are_tracked_and_the_modes_stay(training: bool) -> None:
+    model = cast(_classifier_base(), predictor_type="logit_classifier").train(training)
+    x = torch.randn(20, 4)
+    sp = selective_predictor(representer(model), selector=make_selector(coverage=0.8)).calibrate(None, x)
+
+    result = sp.predict(x)
+    sp.evaluate(result.prediction, x)
+
+    assert not result.uncertainty.requires_grad
+    assert not result.decision.probabilities.requires_grad
+    assert torch.is_grad_enabled()
+    assert model.training is training
+
+
+def test_no_gradients_are_tracked_for_a_plain_list_of_modules() -> None:
+    class DictModel(nn.Module):
+        """Model without a tensor among its direct inputs."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.net = _classifier_base()
+
+        def forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+            return self.net(batch["x"])
+
+    members = [cast(DictModel(), predictor_type="logit_classifier") for _ in range(3)]
+    result = selective_predictor(representer(members), selector=make_selector(threshold=0.5)).predict(
+        {"x": torch.randn(20, 4)}
+    )
+
+    assert not result.uncertainty.requires_grad
+
+
+def test_gradients_are_enabled_again_after_an_error() -> None:
+    model = cast(_classifier_base(), predictor_type="logit_classifier")
+    with pytest.raises(KeyError):
+        selective_predictor(representer(model), selector=make_selector(threshold=0.5, notion="epistemic")).predict(
+            torch.randn(8, 4)
+        )
+    assert torch.is_grad_enabled()
+
+
+def test_evaluate_of_a_prediction_does_not_sample_again() -> None:
+    model = dropout(_classifier_base(), p=0.5, predictor_type="logit_classifier")
+    x, y = torch.randn(100, 4), torch.randint(0, 3, (100,))
+    sp = selective_predictor(representer(model, num_samples=3), selector=make_selector(coverage=0.8))
+    out = sp.calibrate(None, x).predict(x)
+
+    result = sp.evaluate(y, prediction=out)
+
+    errors = (out.prediction != y).double()
+    assert result["risk@1"] == pytest.approx(float(errors.mean()))
+    assert result["selected:coverage"] == pytest.approx(out.coverage)
+    assert result["selected:risk"] == pytest.approx(float(errors[out.accepted].mean()))
+
+
+def test_calibrated_dropout_predictor_survives_registry_pickle() -> None:
+    model = dropout(_classifier_base(), p=0.2, predictor_type="logit_classifier")
+    x = torch.randn(50, 4)
+    sp = selective_predictor(representer(model, num_samples=5), selector=make_selector(coverage=0.8))
+    sp.calibrate(None, x)
+
+    restored = registry_pickle.loads(registry_pickle.dumps(sp))
+
+    assert restored.selector.threshold == sp.selector.threshold
+    torch.manual_seed(0)
+    expected = sp.predict(x)
+    torch.manual_seed(0)
+    assert torch.equal(restored.predict(x).accepted, expected.accepted)
+
+
+_SAMPLING_METHODS = {"dropout", "dropconnect", "bayesian", "sngp", "vbll", "het_net"}
+
+
+@pytest.mark.filterwarnings("ignore:No residual connections detected:UserWarning")
+@pytest.mark.parametrize("name", [name for name, entry in _METHOD_MATRIX.items() if entry[3]["total"] is None])
+def test_batching_keeps_the_decision_type_of_every_method(name: str) -> None:
+    transformation, representer_kwargs, _, _ = _METHOD_MATRIX[name]
+    torch.manual_seed(0)
+    model = transformation(_classifier_base()).eval()
+    x = torch.randn(8, 4)
+    sp = selective_predictor(representer(model, **representer_kwargs), selector=make_selector(threshold=0.5))
+
+    whole, batched = sp.predict(x), sp.predict(x, batch_size=3)
+
+    assert type(batched.decision) is type(whole.decision)
+    assert batched.prediction.shape == batched.uncertainty.shape == (8,)
+    if name not in _SAMPLING_METHODS:
+        torch.testing.assert_close(batched.uncertainty, whole.uncertainty, atol=1e-5, rtol=0)
+
+
+def test_binary_logit_classifier_predicts_the_class_index() -> None:
+    network = nn.Linear(4, 1)
+    x = torch.randn(20, 4)
+    sp = selective_predictor(
+        representer(cast(network, predictor_type="binary_logit_classifier")), selector=make_selector(threshold=0.5)
+    )
+    expected = (network(x)[:, 0] > 0).long()
+
+    assert torch.equal(sp.predict(x).prediction, expected)
+    assert torch.equal(sp.predict(x, batch_size=7).prediction, expected)
+
+
+def test_regression_models_need_no_custom_functions() -> None:
+    torch.manual_seed(0)
+    network = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Linear(16, 1))
+    x, y = torch.randn(30, 4), torch.randn(30)
+    sp = selective_predictor(representer(ensemble(network, num_members=3)), selector=make_selector(coverage=0.8))
+    sp.calibrate(None, x)
+
+    out, batched = sp.predict(x), sp.predict(x, batch_size=7)
+
+    with torch.no_grad():
+        members = torch.stack([member(x) for member in sp.representer.predictor])
+    torch.testing.assert_close(out.decision, members.mean(0))
+    torch.testing.assert_close(out.uncertainty, members.var(0, correction=0).squeeze(-1))
+    torch.testing.assert_close(batched.uncertainty, out.uncertainty)
+    # The predictions have shape (30, 1) and the targets (30,), which must not broadcast to (30, 30).
+    expected = (out.decision.squeeze(-1) - y).square().mean()
+    assert sp.evaluate(y, x)["risk@1"] == pytest.approx(float(expected), rel=1e-5)
+    assert sp.evaluate(y.numpy(), x)["risk@1"] == pytest.approx(float(expected), rel=1e-5)
+
+
+@pytest.mark.parametrize("notion", ["total", "aleatoric", "epistemic"])
+def test_gaussian_ensemble_needs_no_custom_functions(notion: str) -> None:
+    torch.manual_seed(0)
+    model = ensemble(_GaussianRegressor(), num_members=3, predictor_type="gaussian_distribution_predictor")
+    x = torch.randn(8, 4)
+    sp = selective_predictor(representer(model), selector=make_selector(threshold=0.5, notion=notion))
+
+    out = sp.predict(x)
+
+    torch.testing.assert_close(
+        out.uncertainty, SecondOrderVarianceDecomposition(sp.representer.represent(x))[notion].detach()
+    )
+    assert out.decision.shape == (8,)
+
+
+def test_binary_ensemble_predicts_and_is_evaluated_on_class_indices() -> None:
+    torch.manual_seed(0)
+    model = ensemble(nn.Linear(4, 1), num_members=3, predictor_type="binary_logit_classifier")
+    x, y = torch.randn(40, 4), torch.randint(0, 2, (40,))
+    sp = selective_predictor(representer(model), selector=make_selector(threshold=0.4, notion="epistemic"))
+    with torch.no_grad():
+        members = torch.stack([torch.sigmoid(member(x)[:, 0]) for member in model])
+    expected = (members.mean(0) > 0.5).long()
+
+    out, batched = sp.predict(x), sp.predict(x, batch_size=7)
+
+    assert torch.equal(out.prediction, expected)
+    assert torch.equal(batched.prediction, expected)
+    torch.testing.assert_close(batched.uncertainty, out.uncertainty)
+    assert out.uncertainty.shape == (40,)
+    assert sp.evaluate(y, x)["risk@1"] == pytest.approx(float((expected != y).double().mean()))

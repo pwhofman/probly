@@ -67,19 +67,17 @@ model.eval()
 # SNGP is uncertain far from the data, so almost none of its points are accepted.
 
 
-def run(predictor: SelectivePredictor, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    with torch.no_grad():
-        result = predictor.predict(torch.from_numpy(x).float())
-    return result.decision.probabilities.argmax(dim=-1).numpy(), result.uncertainty.numpy(), result.accepted.numpy()
+def run(predictor: SelectivePredictor, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    result = predictor.predict(torch.from_numpy(x).float())
+    return result.prediction.numpy(), result.accepted.numpy()
 
 
 predictor = selective_predictor(representer(model, num_samples=100), selector=selector(coverage=0.8))
-with torch.no_grad():
-    predictor.calibrate(None, torch.from_numpy(X_val).float())
+predictor.calibrate(None, torch.from_numpy(X_val).float())
 
-prediction, _, accepted = run(predictor, X_test)
+prediction, accepted = run(predictor, X_test)
 correct = prediction == y_test
-ood_accepted = run(predictor, X_ood)[2]
+ood_accepted = run(predictor, X_ood)[1]
 print(f"test  coverage {accepted.mean():.2f}  accuracy {correct[accepted].mean():.3f}  (target coverage 0.80)")
 print(f"OOD   coverage {ood_accepted.mean():.2f}")
 
@@ -92,7 +90,7 @@ print(f"OOD   coverage {ood_accepted.mean():.2f}")
 xx, yy = np.meshgrid(np.linspace(-4.5, 5.5, 300), np.linspace(-3.5, 4.0, 300))
 grid = np.c_[xx.ravel(), yy.ravel()]
 
-grid_prediction, _, grid_accepted = run(predictor, grid)
+grid_prediction, grid_accepted = run(predictor, grid)
 panels = [
     ("Normal prediction", grid_prediction, np.ones_like(ood_accepted)),
     ("Selective prediction", np.where(grid_accepted, grid_prediction, 2), ood_accepted),

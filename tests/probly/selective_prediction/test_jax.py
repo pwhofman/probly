@@ -24,7 +24,7 @@ from probly.representation.distribution.jax_gaussian import (  # noqa: E402
     JaxGaussianDistribution,
     JaxGaussianDistributionSample,
 )
-from probly.representer import representer  # noqa: E402
+from probly.representer import Representer, representer  # noqa: E402
 from probly.selective_prediction import selective_predictor, selector as make_selector  # noqa: E402
 
 PROBABILITIES = np.array([[0.9, 0.1], [0.5, 0.5], [0.6, 0.4], [0.99, 0.01]])
@@ -169,18 +169,19 @@ def test_coverage_selector_pipeline_calibrates_jax_model() -> None:
     assert sp.selector.threshold == pytest.approx(reference.selector.threshold)
 
 
-def test_sgr_selector_calibrates_jax_arrays() -> None:
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
+def test_risk_selector_calibrates_jax_arrays(method: str) -> None:
     kappa = jax.random.uniform(jax.random.key(0), (400,))
     losses = (jax.random.uniform(jax.random.key(1), (400,)) < 0.2 * kappa**2).astype(jnp.float32)
-    selector = make_selector(risk=0.1, delta=0.2).calibrate(kappa, losses)
-    expected = make_selector(risk=0.1, delta=0.2).calibrate(
+    selector = make_selector(risk=0.1, delta=0.2, method=method).calibrate(kappa, losses)
+    expected = make_selector(risk=0.1, delta=0.2, method=method).calibrate(
         np.asarray(kappa, dtype=np.float64), np.asarray(losses, dtype=np.float64)
     )
     assert selector.threshold == expected.threshold
     assert selector.select(kappa).dtype == jnp.bool_
 
 
-def test_sgr_selector_pipeline_calibrates_jax_model_with_targets() -> None:
+def test_risk_selector_pipeline_calibrates_jax_model_with_targets() -> None:
     targets = np.array([0, 1, 0, 0])
     sp = selective_predictor(representer(_JaxCategoricalModel()), selector=make_selector(risk=0.9, delta=0.5))
     assert sp.calibrate(jnp.asarray(targets), None) is sp
@@ -217,3 +218,40 @@ def test_jax_concatenated_representations_on_an_identity_model_match_one_batch()
 
     assert type(concatenated) is type(representation)
     np.testing.assert_allclose(np.asarray(result.uncertainty), np.asarray(expected.uncertainty), rtol=1e-6)
+
+
+class _JaxMembersRepresenter(Representer):
+    """Representer whose input holds the member probabilities."""
+
+    def represent(self, x: jax.Array) -> JaxCategoricalDistributionSample:
+        return JaxCategoricalDistributionSample(array=JaxProbabilityCategoricalDistribution(x), sample_axis=1)
+
+
+def test_batched_results_equal_the_unbatched_ones() -> None:
+    probabilities = jnp.asarray(np.random.default_rng(0).dirichlet(np.ones(3), size=(100, 5)))
+    sp = selective_predictor(
+        _JaxMembersRepresenter(lambda x: x), selector=make_selector(threshold=0.05, notion="epistemic")
+    )
+
+    batched, whole = sp.predict(probabilities, batch_size=33), sp.predict(probabilities)
+
+    assert type(batched.decision) is type(whole.decision)
+    assert isinstance(batched.uncertainty, jax.Array)
+    assert isinstance(batched.prediction, jax.Array)
+    np.testing.assert_array_equal(batched.prediction, whole.prediction)
+    np.testing.assert_allclose(batched.decision.probabilities, whole.decision.probabilities)
+    np.testing.assert_allclose(batched.uncertainty, whole.uncertainty, atol=1e-7)
+    np.testing.assert_array_equal(batched.accepted, whole.accepted)
+
+
+def test_regression_needs_no_custom_functions() -> None:
+    model = _JaxRegressionModel()
+    sp = selective_predictor(representer(model), selector=make_selector(threshold=1.0))
+
+    out = sp.predict(None)
+
+    assert isinstance(out.uncertainty, jax.Array)
+    # Mean of the member variances plus the variance of the member means.
+    np.testing.assert_allclose(out.uncertainty, [2.5, 0.5, 0.2125], rtol=1e-6)
+    np.testing.assert_allclose(out.decision, [1.0, 1.0, 2.25])
+    assert sp.evaluate(np.array([0.0, 1.0, 2.0]), None)["risk@1"] == pytest.approx(1.0625 / 3)

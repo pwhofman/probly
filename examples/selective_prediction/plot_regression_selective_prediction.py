@@ -12,7 +12,8 @@ import numpy as np
 import torch
 from torch import nn
 
-from probly.metrics.selective_prediction import risk_coverage_curve
+from probly.metrics import squared_error_per_instance
+from probly.plot import plot_risk_coverage_curve
 from probly.representer import representer
 from probly.selective_prediction import selective_predictor, selector
 from probly.transformation import ensemble
@@ -34,7 +35,7 @@ y_train = torch.sin(1.5 * X_train) + NOISE * torch.from_numpy(rng.standard_norma
 def sine_data(n: int, seed: int) -> tuple[torch.Tensor, torch.Tensor]:
     X = torch.linspace(-4.5, 4.5, n)[:, None]
     noise = torch.randn(X.shape, generator=torch.Generator().manual_seed(seed))
-    return X, (torch.sin(1.5 * X) + NOISE * noise).squeeze(-1)
+    return X, torch.sin(1.5 * X) + NOISE * noise
 
 
 X_calib, _ = sine_data(300, seed=1)
@@ -59,21 +60,14 @@ for member in model:
 # Selective prediction
 # --------------------
 #
-# The default notion, decider and loss assume a classifier, so regression passes a function for each: the variance
-# across members as the criterion, their mean as the decision, and the squared error as the loss. The coverage
-# selector needs no labels to calibrate.
+# The members return point predictions, so the predictor treats the ensemble as a regression model: the decision is the
+# mean of the members, the criterion their variance, and the loss the squared error. The coverage selector needs no
+# labels to calibrate.
 
-predictor = selective_predictor(
-    representer(model),
-    selector=selector(coverage=0.7, notion=lambda s: s.sample_var().squeeze(-1)),
-    decider=lambda s: s.sample_mean().squeeze(-1),
-    loss=lambda d, y: (d - y) ** 2,
-)
-
-with torch.no_grad():
-    predictor.calibrate(None, X_calib)
-    scores = predictor.evaluate(y_test, X_test)
-    result = predictor.predict(X_test)
+predictor = selective_predictor(representer(model), selector=selector(coverage=0.7))
+predictor.calibrate(None, X_calib)
+result = predictor.predict(X_test)
+scores = predictor.evaluate(y_test, prediction=result)
 print({name: round(value, 4) for name, value in scores.items()})
 
 # %%
@@ -81,11 +75,12 @@ print({name: round(value, 4) for name, value in scores.items()})
 # -----------------------------------
 #
 # The members disagree in the gray gap without training data, so it is rejected first.
+# :func:`~probly.plot.plot_risk_coverage_curve` draws the curve and marks the threshold of the selector on it.
 
 x = X_test.squeeze(-1).numpy()
-mean, std = result.decision.numpy(), result.uncertainty.sqrt().numpy()
+mean, std = result.prediction.squeeze(-1).numpy(), result.uncertainty.sqrt().numpy()
 accepted = result.accepted.numpy()
-coverage, risk, _ = risk_coverage_curve(result.uncertainty, (result.decision - y_test) ** 2)
+losses = squared_error_per_instance(result.decision, y_test)
 
 fig, axes = plt.subplots(1, 2, figsize=(11, 4))
 ax = axes[0]
@@ -98,11 +93,9 @@ ax.set(xlabel="$x$", ylabel="prediction", ylim=(-1.5, 2.0), title="Ensemble pred
 ax.legend(loc="upper left", ncol=2)
 
 ax = axes[1]
-ax.plot(coverage.numpy(), risk.numpy(), color=BLUE)
-ax.axhline(scores["risk@1"], color=GRAY, linestyle="--", label="no abstention")
+plot_risk_coverage_curve(result.uncertainty, losses, threshold=predictor.selector.threshold, ax=ax)
 ax.axhline(NOISE**2, color=GRAY, linestyle=":", label="noise floor")
-ax.scatter(scores["selected:coverage"], scores["selected:risk"], color=RED, zorder=3, label="selector")
-ax.set(xlabel="coverage", ylabel="selective MSE", title="Risk-coverage curve")
+ax.set_ylabel("selective MSE")
 ax.legend()
 plt.tight_layout()
 plt.show()

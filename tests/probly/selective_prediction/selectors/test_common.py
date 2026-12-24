@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import math
+from typing import Any
+import warnings
 
 import numpy as np
 import pytest
@@ -10,11 +12,13 @@ from scipy.stats import binom
 
 from probly.calibrator import Calibrator, calibrate
 from probly.selective_prediction import Selector, selector as make_selector
-from probly.selective_prediction.selectors import selector_registry
-from probly.selective_prediction.selectors._common import CoverageSelector, _binomial_upper_bound
-
-if TYPE_CHECKING:
-    pass
+from probly.selective_prediction.selectors import (
+    CoverageSelector,
+    RiskSelector,
+    ThresholdSelector,
+    selector_registry,
+)
+from probly.selective_prediction.selectors._common import _binomial_upper_bound
 
 
 def test_nan_threshold_raises() -> None:
@@ -125,9 +129,33 @@ def test_coverage_calibration_rejects_non_array() -> None:
 
 def test_coverage_ties_at_threshold_are_accepted() -> None:
     kappa = np.array([0.1] * 10 + [0.5] * 10)
-    selector = make_selector(coverage=0.6).calibrate(kappa)
+    with pytest.warns(UserWarning, match=r"^Ties .* accepts 100\.0% .* because 10 of them"):
+        selector = make_selector(coverage=0.6).calibrate(kappa)
     assert selector.threshold == 0.5
     assert selector.select(kappa).all()
+
+
+@pytest.mark.parametrize("kappa", [np.full(50, 0.3), np.array([0.0] * 90 + list(np.linspace(0.1, 1.0, 10)))])
+def test_coverage_warns_if_ties_push_the_accepted_share_above_the_target(kappa: np.ndarray) -> None:
+    with pytest.warns(UserWarning, match=r"^Ties in the uncertainty criterion: the threshold for coverage=0\.5"):
+        selector = make_selector(coverage=0.5).calibrate(kappa)
+    assert selector.is_calibrated
+
+
+@pytest.mark.parametrize(
+    ("kappa", "coverage"),
+    [
+        (np.linspace(0.0, 1.0, 100), 0.5),
+        # Rounding up the rank accepts all 4 instances, 20 percentage points above the target, without any ties.
+        (np.linspace(0.0, 1.0, 4), 0.8),
+        (np.repeat(np.linspace(0.0, 1.0, 50), 2), 0.5),
+        (np.zeros(50), 1.0),
+    ],
+)
+def test_coverage_does_not_warn_without_a_tie_problem(kappa: np.ndarray, coverage: float) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        make_selector(coverage=coverage).calibrate(kappa)
 
 
 def test_coverage_guarantee_by_simulation() -> None:
@@ -196,7 +224,7 @@ def test_sgr_matches_reference_transcription(seed: int, ties: bool) -> None:
         kappa = np.round(kappa, 1)
     losses = (rng.random(n) < 0.02 + 0.2 * kappa**2).astype(float)
     expected_threshold, expected_bound, _ = _reference_sgr(kappa, losses, 0.15, 0.2)
-    selector = make_selector(risk=0.15, delta=0.2).calibrate(kappa, losses)
+    selector = make_selector(risk=0.15, delta=0.2, method="sgr").calibrate(kappa, losses)
     assert selector.threshold == expected_threshold
     np.testing.assert_allclose(selector.bound, expected_bound)
 
@@ -206,7 +234,7 @@ def test_sgr_hand_made_case() -> None:
     losses = np.zeros(8)
     # Tested accepted counts: 4, 6, 7 (all certified), so the threshold is the 7th smallest criterion.
     assert _reference_sgr(kappa, losses, 0.5, 0.5)[2] == [4, 6, 7]
-    selector = make_selector(risk=0.5, delta=0.5).calibrate(kappa, losses)
+    selector = make_selector(risk=0.5, delta=0.5, method="sgr").calibrate(kappa, losses)
     assert selector.threshold == pytest.approx(0.6)
     assert selector.bound == pytest.approx(1.0 - (0.5 / 3) ** (1 / 7))
     np.testing.assert_array_equal(selector.select(kappa), kappa <= 0.6)
@@ -216,25 +244,27 @@ def test_sgr_returns_last_certified_threshold_not_last_tested() -> None:
     kappa = np.arange(16) / 16
     losses = np.zeros(16)
     losses[12:] = 1.0
-    selector = make_selector(risk=0.3, delta=0.5).calibrate(kappa, losses)
+    selector = make_selector(risk=0.3, delta=0.5, method="sgr").calibrate(kappa, losses)
     assert selector.threshold is not None
     assert selector.bound is not None
     assert selector.bound < 0.3
 
 
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
 @pytest.mark.parametrize(("n", "risk"), [(1, 0.5), (2, 0.9), (50, 0.01)])
-def test_sgr_raises_without_certifiable_threshold(n: int, risk: float) -> None:
+def test_risk_raises_without_certifiable_threshold(n: int, risk: float, method: str) -> None:
     kappa = np.linspace(0.0, 1.0, n)
-    selector = make_selector(risk=risk, delta=0.1)
+    selector = make_selector(risk=risk, delta=0.1, method=method)
     with pytest.raises(ValueError, match="No threshold could be certified"):
         selector.calibrate(kappa, np.ones(n))
     assert not selector.is_calibrated
     assert selector.bound is None
 
 
-def test_sgr_failed_calibration_keeps_the_previous_fit() -> None:
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
+def test_risk_failed_calibration_keeps_the_previous_fit(method: str) -> None:
     kappa = np.linspace(0.0, 1.0, 50)
-    selector = make_selector(risk=0.5, delta=0.1).calibrate(kappa, np.zeros(50))
+    selector = make_selector(risk=0.5, delta=0.1, method=method).calibrate(kappa, np.zeros(50))
     fitted = (selector.threshold, selector.bound)
     with pytest.raises(ValueError, match="No threshold could be certified"):
         selector.calibrate(kappa, np.ones(50))
@@ -242,12 +272,12 @@ def test_sgr_failed_calibration_keeps_the_previous_fit() -> None:
 
 
 @pytest.mark.parametrize(("risk", "delta"), [(0.0, 0.1), (1.0, 0.1), (-0.1, 0.1), (0.1, 0.0), (0.1, 1.0)])
-def test_sgr_risk_and_delta_must_be_in_open_unit_interval(risk: float, delta: float) -> None:
+def test_risk_risk_and_delta_must_be_in_open_unit_interval(risk: float, delta: float) -> None:
     with pytest.raises(ValueError, match="in \\(0, 1\\)"):
         make_selector(risk=risk, delta=delta)
 
 
-def test_sgr_requires_losses() -> None:
+def test_risk_requires_losses() -> None:
     with pytest.raises(TypeError, match="losses"):
         make_selector(risk=0.1, delta=0.1).calibrate(np.linspace(0.0, 1.0, 20))
 
@@ -267,12 +297,12 @@ def test_sgr_requires_losses() -> None:
         (np.zeros(2), [0.0, 0.0], TypeError, "^losses must be an array"),
     ],
 )
-def test_sgr_calibration_rejects_invalid_input(kappa: Any, losses: Any, error: type[Exception], match: str) -> None:  # noqa: ANN401
+def test_risk_calibration_rejects_invalid_input(kappa: Any, losses: Any, error: type[Exception], match: str) -> None:  # noqa: ANN401
     with pytest.raises(error, match=match):
         make_selector(risk=0.1, delta=0.1).calibrate(kappa, losses)
 
 
-def test_sgr_requires_calibration_before_select() -> None:
+def test_risk_requires_calibration_before_select() -> None:
     selector = make_selector(risk=0.1, delta=0.1)
     assert selector.threshold is None
     assert selector.bound is None
@@ -281,7 +311,7 @@ def test_sgr_requires_calibration_before_select() -> None:
         selector.select(np.zeros(3))
 
 
-def test_sgr_selector_is_a_calibrator() -> None:
+def test_risk_selector_is_a_calibrator() -> None:
     selector = make_selector(risk=0.2, delta=0.1)
     assert isinstance(selector, Calibrator)
     rng = np.random.default_rng(0)
@@ -303,11 +333,127 @@ def test_sgr_risk_guarantee_by_simulation() -> None:
         kappa = rng.random(n)
         losses = (rng.random(n) < 0.3 * kappa**2).astype(float)
         try:
-            threshold = make_selector(risk=risk, delta=delta).calibrate(kappa, losses).threshold
+            threshold = make_selector(risk=risk, delta=delta, method="sgr").calibrate(kappa, losses).threshold
         except ValueError:
             continue  # Nothing certified: no threshold is returned, so the guarantee cannot be violated.
         violations += threshold > limit
     assert violations / repeats <= delta
+
+
+def test_learn_then_test_smallest_certifiable_count() -> None:
+    assert make_selector(risk=0.05, delta=0.1).min_accepted == 45
+    assert make_selector(risk=0.5, delta=0.5).min_accepted == 1
+    # 0.9 ** 22 = 0.098 is the first power below delta = 0.1.
+    assert make_selector(risk=0.1, delta=0.1).min_accepted == 22
+
+
+def test_learn_then_test_certifies_error_free_data_fully() -> None:
+    kappa = np.linspace(0.0, 1.0, 100)
+    assert make_selector(risk=0.05, delta=0.1).calibrate(kappa, np.zeros(100)).threshold == 1.0
+
+
+def test_learn_then_test_needs_the_smallest_certifiable_count() -> None:
+    kappa = np.arange(45.0)
+    assert make_selector(risk=0.05, delta=0.1).calibrate(kappa, np.zeros(45)).threshold == 44.0
+    with pytest.raises(ValueError, match="No threshold could be certified"):
+        make_selector(risk=0.05, delta=0.1).calibrate(kappa[:44], np.zeros(44))
+
+
+def test_learn_then_test_stops_before_the_errors() -> None:
+    kappa = np.arange(200.0)
+    losses = (kappa >= 100).astype(float)
+    selector = make_selector(risk=0.05, delta=0.1).calibrate(kappa, losses)
+    # All 100 error-free instances are certified, and a few errors beyond them are still within the bound.
+    assert 99.0 <= selector.threshold < 110.0
+    assert losses[selector.select(kappa)].mean() < 0.05
+
+
+def test_learn_then_test_survives_an_error_among_the_most_certain() -> None:
+    losses = np.zeros(1000)
+    losses[3] = 1.0
+    assert make_selector(risk=0.05, delta=0.1).calibrate(np.arange(1000.0), losses).threshold == 999.0
+
+
+def test_learn_then_test_splits_delta_over_its_sequences() -> None:
+    # With 120 instances and 45 needed, there are two sequences at level delta / 2, which need 59 instances.
+    kappa = np.arange(120.0)
+    assert 0.95**58 > 0.05 >= 0.95**59
+    with pytest.raises(ValueError, match="No threshold could be certified"):
+        make_selector(risk=0.05, delta=0.1).calibrate(kappa, (kappa >= 58).astype(float))
+    selector = make_selector(risk=0.05, delta=0.1).calibrate(kappa, (kappa >= 59).astype(float))
+    assert selector.threshold == 58.0
+    assert selector.bound == pytest.approx(1.0 - 0.05 ** (1 / 59))
+
+
+def test_learn_then_test_only_budgets_for_sequences_that_fit() -> None:
+    # With 100 instances a second sequence would start at 118, so the full delta goes to the first one.
+    kappa = np.arange(100.0)
+    selector = make_selector(risk=0.05, delta=0.1).calibrate(kappa, (kappa >= 45).astype(float))
+    assert selector.threshold == 44.0
+
+
+def test_learn_then_test_treats_ties_as_one_candidate() -> None:
+    kappa = np.repeat([0.1, 0.2, 0.3], 60)
+    losses = np.repeat([0.0, 0.0, 1.0], 60)
+    permutation = np.random.default_rng(0).permutation(180)
+    for order in (np.arange(180), permutation):
+        assert make_selector(risk=0.05, delta=0.1).calibrate(kappa[order], losses[order]).threshold == 0.2
+
+
+@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("decimals", [1, 16])
+def test_learn_then_test_bound_is_at_most_the_risk(seed: int, decimals: int) -> None:
+    rng = np.random.default_rng(seed)
+    kappa = np.round(rng.random(500), decimals)
+    losses = (rng.random(500) < 0.3 * kappa**2).astype(float)
+    selector = make_selector(risk=0.1, delta=0.1).calibrate(kappa, losses)
+    accepted = selector.select(kappa)
+    assert losses[accepted].mean() < selector.bound <= 0.1
+
+
+@pytest.mark.parametrize("method", ["learn_then_test", "sgr"])
+@pytest.mark.parametrize(
+    ("n", "risk", "delta", "slope", "decimals"),
+    [(500, 0.1, 0.1, 0.3, None), (2000, 0.05, 0.1, 0.2, None), (300, 0.1, 0.2, 1.0, None), (500, 0.1, 0.1, 0.3, 1)],
+)
+def test_risk_guarantee_by_simulation(
+    n: int, risk: float, delta: float, slope: float, decimals: int | None, method: str
+) -> None:
+    # The error probability is slope * kappa, so the true risk of a threshold is known and crosses the target inside
+    # the range. Rounding creates many ties.
+    rng = np.random.default_rng(0)
+    population = rng.random(100_000)
+    if decimals is not None:
+        population = np.round(population, decimals)
+    population = np.sort(population)
+    true_risk = np.cumsum(slope * population) / np.arange(1, len(population) + 1)
+
+    repeats, violations = 1000, 0
+    for _ in range(repeats):
+        kappa = rng.choice(population, size=n)
+        losses = (rng.random(n) < slope * kappa).astype(float)
+        try:
+            threshold = make_selector(risk=risk, delta=delta, method=method).calibrate(kappa, losses).threshold
+        except ValueError:
+            continue  # Nothing certified: no threshold is returned, so the guarantee cannot be violated.
+        violations += true_risk[np.searchsorted(population, threshold, side="right") - 1] > risk
+    # Three standard errors of slack on the nominal level.
+    assert violations / repeats <= delta + 3 * math.sqrt(delta * (1 - delta) / repeats)
+
+
+def test_risk_method_is_chosen_by_keyword() -> None:
+    assert make_selector(risk=0.05, delta=0.1).method == "learn_then_test"
+    selector = make_selector(risk=0.05, delta=0.1, method="sgr")
+    assert selector.method == "sgr"
+    assert repr(selector) == "selector(risk=0.05, delta=0.1, method='sgr')"
+    with pytest.raises(ValueError, match="'learn_then_test' or 'sgr'"):
+        make_selector(risk=0.05, delta=0.1, method="other")
+
+
+@pytest.mark.parametrize("rule", [{}, {"coverage": 0.9}, {"threshold": 0.5}])
+def test_risk_method_needs_the_risk_rule(rule: dict[str, float]) -> None:
+    with pytest.raises(TypeError, match=r"method='sgr' needs risk=\.\.\."):
+        make_selector(**rule, method="sgr")
 
 
 def test_selector_builds_the_selector_of_its_keywords() -> None:
@@ -349,7 +495,9 @@ def test_selector_keywords_out_of_range_raise(rules: dict[str, float]) -> None:
 
 def test_selector_registry_lists_the_builtin_rules() -> None:
     assert set(selector_registry) == {"threshold", "coverage", "risk"}
+    assert selector_registry["threshold"] is ThresholdSelector
     assert selector_registry["coverage"] is CoverageSelector
+    assert selector_registry["risk"] is RiskSelector
 
 
 def test_custom_rule_is_reachable_through_its_registered_keyword() -> None:

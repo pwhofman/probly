@@ -8,8 +8,28 @@ criterion.
 
 from __future__ import annotations
 
-from ._common import SelectivePrediction, SelectivePredictor, selective_predictor
+from probly.lazy_types import JAX_VALUE, TORCH_MODULE, TORCH_VALUE
+
+from ._common import (
+    SelectivePrediction,
+    SelectivePredictor,
+    _concatenate,
+    _inference_context,
+    selective_predictor,
+)
 from .selectors import Selector, selector
+
+
+@_inference_context.delayed_register((TORCH_MODULE, *TORCH_VALUE))
+@_concatenate.delayed_register(TORCH_VALUE)
+def _(_: type) -> None:
+    from . import torch as torch  # noqa: PLC0415
+
+
+@_concatenate.delayed_register(JAX_VALUE)
+def _(_: type) -> None:
+    from . import jax as jax  # noqa: PLC0415
+
 
 __all__ = [
     "SelectivePrediction",
