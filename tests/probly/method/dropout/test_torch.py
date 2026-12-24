@@ -238,3 +238,7 @@ class TestFirstLayer:
         assert isinstance(model.fc1, nn.Linear)
         assert [type(m) for m in model.fc2] == [nn.Dropout, nn.Linear]
         assert [type(m) for m in model.fc3] == [nn.Dropout, nn.Linear]
+
+    def test_model_whose_only_linear_layer_is_the_first_layer_raises(self) -> None:
+        with pytest.raises(ValueError, match="dropout found no layer"):
+            dropout(nn.Sequential(nn.Linear(4, 3)), p=0.25)

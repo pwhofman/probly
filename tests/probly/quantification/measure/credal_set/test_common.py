@@ -23,6 +23,13 @@ from ._entropy_suite import (
     interval_min_entropy_by_free_class,
     previous_greedy_min_entropy,
     random_intervals,
+    random_tv_ball,
+    total_variation,
+    tv_ball_ascent_gap,
+    tv_ball_max_entropy,
+    tv_ball_min_entropy,
+    tv_ball_min_entropy_by_receiver,
+    tv_ball_vertices,
 )
 
 
@@ -185,22 +192,22 @@ _TYPING_CHECK = """
 from typing import assert_type
 
 from probly.quantification.measure.credal_set import lower_entropy, upper_entropy
-from ndlike.array_like import ArrayLike
+from ndlike.array_like import WeakArrayLike
 from probly.representation.credal_set import CredalSet
 
 def load_backend(cls: type) -> None:
     pass
 
-def check(credal_set: CredalSet, flag: bool, result: ArrayLike) -> None:
-    def handler(value: CredalSet) -> ArrayLike:
+def check(credal_set: CredalSet, flag: bool, result: WeakArrayLike) -> None:
+    def handler(value: CredalSet) -> WeakArrayLike:
         return result
 
     for measure in (upper_entropy, lower_entropy):
-        assert_type(measure(credal_set), ArrayLike)
-        assert_type(measure(credal_set, base="normalize"), ArrayLike)
-        assert_type(measure(credal_set, return_distribution=False), ArrayLike)
-        assert_type(measure(credal_set, 2.0, return_distribution=True), tuple[ArrayLike, ArrayLike])
-        assert_type(measure(credal_set, return_distribution=flag), ArrayLike | tuple[ArrayLike, ArrayLike])
+        assert_type(measure(credal_set), WeakArrayLike)
+        assert_type(measure(credal_set, base="normalize"), WeakArrayLike)
+        assert_type(measure(credal_set, return_distribution=False), WeakArrayLike)
+        assert_type(measure(credal_set, 2.0, return_distribution=True), tuple[WeakArrayLike, WeakArrayLike])
+        assert_type(measure(credal_set, return_distribution=flag), WeakArrayLike | tuple[WeakArrayLike, WeakArrayLike])
         measure.register(CredalSet, handler)
         measure.register(CredalSet)(handler)
         measure.delayed_register(CredalSet, load_backend)
@@ -212,8 +219,8 @@ def check(credal_set: CredalSet, flag: bool, result: ArrayLike) -> None:
         measure(credal_set, return_distribution="invalid")  # ty: ignore[no-matching-overload]
         measure(credal_set, unsupported=True)  # ty: ignore[no-matching-overload]
 
-    assert_type(lower_entropy.register_approx(CredalSet, handler)(credal_set), ArrayLike)
-    assert_type(lower_entropy.register_approx(CredalSet)(handler)(credal_set), ArrayLike)
+    assert_type(lower_entropy.register_approx(CredalSet, handler)(credal_set), WeakArrayLike)
+    assert_type(lower_entropy.register_approx(CredalSet)(handler)(credal_set), WeakArrayLike)
     lower_entropy.register_approx(CredalSet, handler)(credal_set, unexpected=True)  # ty: ignore[unknown-argument]
     lower_entropy.register_approx(CredalSet)(handler)(credal_set, unexpected=True)  # ty: ignore[unknown-argument]
 """
@@ -273,3 +280,21 @@ def test_interval_references_agree(n_classes: int, kind: str) -> None:
         np.testing.assert_allclose(interval_min_entropy_by_free_class(lower, upper), exact, atol=1e-12)
         np.testing.assert_allclose(_all_fill_orders_min_entropy(lower, upper), exact, atol=1e-12)
         assert previous_greedy_min_entropy(lower, upper) >= exact - 1e-12
+
+
+@pytest.mark.parametrize("n_classes", range(2, 6))
+@pytest.mark.parametrize("kind", ["softmax", "dirichlet", "sparse"])
+def test_tv_ball_references_agree(n_classes: int, kind: str) -> None:
+    """The three exact lower-entropy references agree, and SLSQP reaches the ascent-gap bound."""
+    rng = np.random.default_rng(n_classes)
+    for _ in range(4):
+        nominal, radius = random_tv_ball(rng, kind, n_classes)
+        vertices = tv_ball_vertices(nominal, radius)
+        assert (total_variation(vertices, nominal) <= radius + 1e-9).all()
+        exact = float(entropy(vertices).min())
+        np.testing.assert_allclose(tv_ball_min_entropy(nominal, radius), exact, atol=1e-12)
+        np.testing.assert_allclose(tv_ball_min_entropy_by_receiver(nominal, radius), exact, atol=1e-12)
+        # The maximum is at least the entropy of every vertex, and the linear bound at the nominal holds.
+        maximum = tv_ball_max_entropy(nominal, radius)
+        assert maximum >= float(entropy(vertices).max()) - 1e-9
+        assert maximum <= float(entropy(nominal)) + tv_ball_ascent_gap(nominal, nominal, radius) + 1e-9

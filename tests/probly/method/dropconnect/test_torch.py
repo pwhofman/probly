@@ -207,3 +207,7 @@ class TestFirstLayer:
         assert isinstance(model.fc1, nn.Linear)
         assert isinstance(model.fc2, DropConnectLinear)
         assert isinstance(model.fc3, DropConnectLinear)
+
+    def test_model_whose_only_linear_layer_is_the_first_layer_raises(self) -> None:
+        with pytest.raises(ValueError, match="dropconnect found no layer"):
+            dropconnect(nn.Sequential(nn.Linear(4, 3)), p=0.25)

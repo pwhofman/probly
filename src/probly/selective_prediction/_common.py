@@ -29,7 +29,7 @@ from .selectors._common import Selector, _check_per_instance, _to_float64_numpy
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ndlike.array_like import ArrayLikeWithoutSize
+    from ndlike.array_like import WeakArrayLike
 
 # The losses treated as scoring rules: they induce the decomposition and take one class index per instance. Any other
 # function is a function loss, for which, as for loss=None, the zero-one loss induces the decomposition.
@@ -56,8 +56,8 @@ class SelectivePrediction[D]:
     """
 
     decision: D
-    uncertainty: ArrayLikeWithoutSize
-    accepted: ArrayLikeWithoutSize
+    uncertainty: WeakArrayLike
+    accepted: WeakArrayLike
 
     @property
     def coverage(self) -> float:
@@ -130,7 +130,7 @@ def _losses(predictor: SelectivePredictor[Any, Any], representation: Any, y: Any
     return values
 
 
-def _check_labels(decision: CategoricalDistribution, y: ArrayLikeWithoutSize) -> None:
+def _check_labels(decision: CategoricalDistribution, y: WeakArrayLike) -> None:
     """Check that the labels are one class index per instance, before a scoring rule picks the losses."""
     probabilities = _to_float64_numpy(decision.probabilities)
     num_instances, num_classes = probabilities.shape[0], probabilities.shape[-1]
@@ -149,7 +149,7 @@ def _check_labels(decision: CategoricalDistribution, y: ArrayLikeWithoutSize) ->
         raise ValueError(msg)
 
 
-def _criterion(predictor: SelectivePredictor[Any, Any], representation: Any) -> ArrayLikeWithoutSize:  # noqa: ANN401
+def _criterion(predictor: SelectivePredictor[Any, Any], representation: Any) -> WeakArrayLike:  # noqa: ANN401
     notion = predictor.notion
     if not isinstance(notion, type):
         criterion = _call_user(notion, "notion", representation)
@@ -171,7 +171,7 @@ def _named_criterion(
     predictor: SelectivePredictor[Any, Any],
     notion: type[Notion],
     representation: Any,  # noqa: ANN401
-) -> ArrayLikeWithoutSize:
+) -> WeakArrayLike:
     decomposition = _decomposition(predictor, representation)
     try:
         return decomposition[notion]

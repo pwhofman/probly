@@ -10,7 +10,7 @@
 [![Python Versions](https://img.shields.io/pypi/pyversions/probly.svg)](https://pypi.org/project/probly)
 [![PyPI status](https://img.shields.io/pypi/status/probly.svg?color=blue)](https://pypi.org/project/probly)
 [![PePy](https://static.pepy.tech/badge/probly?style=flat-square)](https://pepy.tech/project/probly)
-[![License](https://img.shields.io/badge/License-MIT-brightgreen.svg)](https://opensource.org/licenses/MIT)
+[![License](https://img.shields.io/badge/License-Apache_2.0-brightgreen.svg)](https://opensource.org/licenses/Apache-2.0)
 
 [![Tests](https://github.com/pwhofman/probly/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pwhofman/probly/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/pwhofman/probly/branch/main/graph/badge.svg)](https://codecov.io/gh/pwhofman/probly)
@@ -38,7 +38,7 @@ conformal prediction, all accessible via the same unified API.
 
 
 ## 🛠️ Install
-`probly` is intended to work with **Python 3.12 and above**. Installation can be done via `pip` and
+`probly` is intended to work with **Python 3.13 and above**. Installation can be done via `pip` and
 or `uv`:
 
 ```sh
@@ -139,7 +139,7 @@ collecting more samples won’t help. A single confidence score cannot distingui
 </div>
 
 Each stage is one import, and the stages compose freely. The
-[user guide](https://pwhofman.github.io/probly/stable/user_guide.html) walks through them in
+[user guide](https://pwhofman.github.io/probly/latest/user_guide.html) walks through them in
 order.
 
 ## 🎲 Methods at a glance
@@ -210,12 +210,12 @@ Instead of committing to a single second-order distribution, credal methods repr
 | Method                                                                                          | Reference | Backends |
 |:------------------------------------------------------------------------------------------------| :--- | :--- |
 | Credal wrapper (`credal_wrapper`)[¹](#fn-credal-1)                                              | [Wang et al., 2025](https://openreview.net/forum?id=cv2iMNWCsh) | torch |
-| Credal ensembling (`credal_ensembling`)[¹](#fn-credal-1)                                        | [Nguyen et al., 2025](https://doi.org/10.1007/s10994-024-06703-y) | torch |
+| Credal ensembling (`credal_ensembling`)[¹](#fn-credal-1)                                        | [Nguyen et al., 2025](https://doi.org/10.1007/s10994-024-06703-y) | torch · sklearn |
 | Credal Bayesian deep learning (`credal_bnn`)[¹](#fn-credal-1)                                   | [Caprio et al., 2024](https://openreview.net/forum?id=4NHF9AC5ui) | torch |
 | Credal nets (`credal_net`)[¹](#fn-credal-1)                                                     | [Wang et al., 2025](https://doi.org/10.1016/j.neunet.2025.107198) | torch |
 | Relative-likelihood credal prediction (`credal_relative_likelihood`)[¹](#fn-credal-1)           | [Löhr et al., 2025](https://doi.org/10.48550/arXiv.2505.22332) | torch |
 | Class-bias ensembles (`class_bias_ensemble`)[²](#fn-credal-2)                                   | [Löhr et al., 2025](https://doi.org/10.48550/arXiv.2505.22332) | torch |
-| Efficient credal prediction (`efficient_credal_prediction`)[³](#fn-credal-3)                    | [Hofman et al., 2026](https://doi.org/10.48550/arXiv.2603.08495) | torch |
+| Efficient credal prediction (`efficient_credal_prediction`)[³](#fn-credal-3)                    | [Hofman et al., 2026](https://doi.org/10.48550/arXiv.2603.08495) | torch · sklearn |
 | Conformal credal set, inner product (`conformal_inner_product`)                                 | [Sale et al., 2024](https://openreview.net/forum?id=VJjjNrUi8j) | torch |
 | Conformal credal set, Kullback-Leibler (`conformal_kullback_leibler`)                           | [Sale et al., 2024](https://openreview.net/forum?id=VJjjNrUi8j) | torch |
 | Conformal credal set, total variation (`conformal_total_variation`)                             | [Sale et al., 2024](https://openreview.net/forum?id=VJjjNrUi8j) | torch |
@@ -277,7 +277,7 @@ The preceding methods produce a **representation**. To interpret these, `quantif
 - **Embeddings and text**: `spectral_entropy`, `semantic_entropy`
 - **Scoring rules** (from `probly.metrics`, for `SecondOrderScoringRuleDecomposition`): `brier_loss_per_instance`, `log_loss_per_instance`, `spherical_loss_per_instance`, `zero_one_loss_per_instance`
 
-Browse the full [API reference](https://pwhofman.github.io/probly/stable/api.html) and the [examples gallery](https://pwhofman.github.io/probly/stable/examples.html) for the complete picture.
+Browse the full [API reference](https://pwhofman.github.io/probly/latest/api.html) and the [examples gallery](https://pwhofman.github.io/probly/latest/examples.html) for the complete picture.
 
 ## 🤖 Uncertainty for LLMs
 
@@ -370,13 +370,30 @@ The band is tight where the model has seen data and wide in the gap and past the
 
 ## 📖 Documentation with tutorials
 
-New to `probly`? Start with the [user guide](https://pwhofman.github.io/probly/stable/user_guide.html) and the [examples gallery](https://pwhofman.github.io/probly/stable/examples.html). The full [documentation](https://pwhofman.github.io/probly) covers the entire workflow, including the [API reference](https://pwhofman.github.io/probly/stable/api.html).
+New to `probly`? Start with the [user guide](https://pwhofman.github.io/probly/latest/user_guide.html) and the [examples gallery](https://pwhofman.github.io/probly/latest/examples.html). The full [documentation](https://pwhofman.github.io/probly) covers the entire workflow, including the [API reference](https://pwhofman.github.io/probly/latest/api.html).
+
+## 📝 Citation
+
+If you use `probly` in your research, please cite our [NeurIPS 2026 paper](https://openreview.net/forum?id=5tpJaR5P0v):
+
+```bibtex
+@inproceedings{
+hofman2026probly,
+title={probly: Uncertainty-Aware Machine Learning},
+author={Paul Hofman and Clemens Damke and Timo L{\"o}hr and Santo M. A. R. Thies and Alireza Javanmardi and Valentin Margraf and Jakub Paplh{\'a}m and Yusuf Sale and Eyke H{\"u}llermeier and Maximilian Muschalik},
+booktitle={The Fortieth Annual Conference on Neural Information Processing Systems Evaluations and Datasets Track},
+year={2026},
+url={https://openreview.net/forum?id=5tpJaR5P0v}
+}
+```
+
+The [poster](https://pwhofman.github.io/probly/latest/_static/poster.pdf) and the [slides](https://pwhofman.github.io/probly/latest/_static/oral.pdf) of the NeurIPS 2026 oral are available as well.
 
 ## 🤝 Contributing
 Contributions are welcome - see [CONTRIBUTING.md](https://github.com/pwhofman/probly/blob/main/.github/CONTRIBUTING.md) for guidelines on adding methods, representations, or evaluation protocols.
 
 ## 📜 License
-This project is licensed under the [MIT License](https://github.com/pwhofman/probly/blob/main/LICENSE).
+This project is licensed under the [Apache License 2.0](https://github.com/pwhofman/probly/blob/main/LICENSE). Releases up to and including v0.9.1 were published under the MIT License; the MIT notice for that code is kept in [NOTICE](https://github.com/pwhofman/probly/blob/main/NOTICE).
 
 ---
 Built with ❤️ by the probly team.

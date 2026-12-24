@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from typing import TYPE_CHECKING, Any, Literal, Protocol, override, runtime_checkable
-import warnings
 
 from flextype import flexdispatch
 
@@ -198,6 +197,10 @@ def vbll[**In, Out: GaussianDistribution](
     Returns:
         A ``VBLLPredictor`` whose ``predict(...)`` returns a
         ``GaussianDistribution`` over the outputs.
+
+    Raises:
+        ValueError: If ``variant`` or ``parameterization`` is unknown, or ``base``
+            has no linear layer to replace.
     """
     if variant not in ("discriminative", "student_t", "heteroscedastic"):
         msg = f"variant must be one of 'discriminative', 'student_t' or 'heteroscedastic', but got {variant!r} instead."
@@ -225,11 +228,8 @@ def vbll[**In, Out: GaussianDistribution](
         },
     )
     if state[LAST_LAYER]:
-        warnings.warn(
-            "vbll() found no linear layer to replace; the model is returned without a VBLL layer.",
-            UserWarning,
-            stacklevel=2,
-        )
+        msg = f"vbll found no linear layer to replace in the base predictor of type {type(base)}."
+        raise ValueError(msg)
     return transformed
 
 

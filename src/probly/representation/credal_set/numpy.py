@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from abc import abstractmethod
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Self, override
 
 from ndlike.protected_axis.numpy import NumpyAxisProtected
@@ -21,6 +21,7 @@ from probly.representation.credal_set._common import (
     create_distance_based_credal_set,
     create_distance_based_credal_set_from_center_and_radius,
     create_probability_intervals,
+    create_probability_intervals_from_bounds,
     create_probability_intervals_from_lower_upper_array,
     create_singleton_credal_set,
 )
@@ -48,7 +49,7 @@ def _probability_interval_center(lower_bounds: np.ndarray, upper_bounds: np.ndar
     return lower_bounds + remaining * weights
 
 
-class NumpyCategoricalCredalSet(CategoricalCredalSet, ABC):
+class NumpyCategoricalCredalSet(CategoricalCredalSet):
     """Base class for NumPy-backed categorical credal sets."""
 
     @classmethod
@@ -79,7 +80,7 @@ class NumpyCategoricalCredalSet(CategoricalCredalSet, ABC):
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)  # ty:ignore[conflicting-metaclass]
 class NumpyDiscreteCredalSet(
-    NumpyAxisProtected[NumpyCategoricalDistribution],
+    NumpyAxisProtected["NumpyDiscreteCredalSet"],
     NumpyCategoricalCredalSet,
     DiscreteCredalSet,
 ):
@@ -121,7 +122,7 @@ class NumpyDiscreteCredalSet(
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)  # ty:ignore[conflicting-metaclass]
 class NumpyConvexCredalSet(
-    NumpyAxisProtected[NumpyCategoricalDistribution],
+    NumpyAxisProtected["NumpyConvexCredalSet"],
     NumpyCategoricalCredalSet,
     ConvexCredalSet,
 ):
@@ -166,15 +167,14 @@ class NumpyConvexCredalSet(
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)  # ty:ignore[conflicting-metaclass]
 class NumpyDistanceBasedCredalSet(
-    NumpyAxisProtected[NumpyCategoricalDistribution],
+    NumpyAxisProtected["NumpyDistanceBasedCredalSet"],
     NumpyCategoricalCredalSet,
     DistanceBasedCredalSet,
 ):
     """Distance-based credal set around a nominal categorical distribution."""
 
-    nominal: NumpyCategoricalDistribution
-    radius: np.ndarray
-    protected_axes: ClassVar[dict[str, int]] = {"nominal": 0, "radius": 0}
+    nominal: NumpyCategoricalDistribution = field()
+    radius: np.ndarray = field()
 
     def __post_init__(self) -> None:
         """Validate that nominal is a valid categorical distribution and radius is non-negative."""
@@ -240,15 +240,14 @@ class NumpyDistanceBasedCredalSet(
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)  # ty:ignore[conflicting-metaclass]
 class NumpyProbabilityIntervalsCredalSet(
-    NumpyAxisProtected[NumpyCategoricalDistribution],
+    NumpyAxisProtected["NumpyProbabilityIntervalsCredalSet"],
     NumpyCategoricalCredalSet,
     ProbabilityIntervalsCredalSet,
 ):
     """Credal set represented by lower/upper categorical bounds."""
 
-    lower_bounds: np.ndarray
-    upper_bounds: np.ndarray
-    protected_axes: ClassVar[dict[str, int]] = {"lower_bounds": 1, "upper_bounds": 1}
+    lower_bounds: np.ndarray = field()
+    upper_bounds: np.ndarray = field()
 
     def __post_init__(self) -> None:
         """Validate that lower and upper bounds have the same shape and are valid distributions."""
@@ -307,7 +306,7 @@ class NumpyProbabilityIntervalsCredalSet(
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)  # ty:ignore[conflicting-metaclass]
 class NumpySingletonCredalSet(
-    NumpyAxisProtected[NumpyCategoricalDistribution],
+    NumpyAxisProtected["NumpySingletonCredalSet"],
     NumpyCategoricalCredalSet,
     SingletonCredalSet,
 ):
@@ -348,6 +347,7 @@ class NumpySingletonCredalSet(
 
 
 create_probability_intervals.register(NumpyCategoricalDistribution, NumpyProbabilityIntervalsCredalSet.from_sample)
+create_probability_intervals.register(NumpySample, NumpyProbabilityIntervalsCredalSet.from_numpy_sample)
 create_convex_credal_set.register(NumpySample, NumpyConvexCredalSet.from_numpy_sample)
 create_discrete_credal_set.register(NumpySample, NumpyDiscreteCredalSet.from_numpy_sample)
 create_distance_based_credal_set.register(NumpySample, NumpyDistanceBasedCredalSet.from_numpy_sample)
@@ -364,9 +364,18 @@ def _create_probability_intervals_from_lower_upper_array(bounds: np.ndarray) -> 
     return NumpyProbabilityIntervalsCredalSet(lower_bounds=reshaped[..., 0, :], upper_bounds=reshaped[..., 1, :])
 
 
-@create_distance_based_credal_set_from_center_and_radius.register(NumpyCategoricalDistribution)
+@create_probability_intervals_from_bounds.register(np.ndarray)
+def _create_probability_intervals_from_bounds(
+    probs: np.ndarray, lower: np.ndarray, upper: np.ndarray
+) -> NumpyProbabilityIntervalsCredalSet:
+    return NumpyProbabilityIntervalsCredalSet(lower_bounds=probs - lower, upper_bounds=probs + upper)
+
+
+@create_distance_based_credal_set_from_center_and_radius.register((NumpyCategoricalDistribution, np.ndarray))
 def _create_distance_based_credal_set_from_center_and_radius(
-    center: NumpyCategoricalDistribution,
+    center: NumpyCategoricalDistribution | np.ndarray,
     radius: np.ndarray,
 ) -> NumpyDistanceBasedCredalSet:
-    return NumpyDistanceBasedCredalSet(nominal=center, radius=np.asarray(radius))
+    return NumpyDistanceBasedCredalSet(
+        nominal=_numpy_ensure_categorical_distribution(center), radius=np.asarray(radius)
+    )

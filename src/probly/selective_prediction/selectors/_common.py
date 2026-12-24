@@ -16,7 +16,7 @@ from probly.quantification import Notion, TotalUncertainty, notion_registry
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ndlike.array_like import ArrayLikeWithoutSize
+    from ndlike.array_like import WeakArrayLike
 
     from probly.quantification.notion import NotionKey, NotionName
 
@@ -50,7 +50,7 @@ class Selector(ABC):
     bound: float | None = None
 
     @abstractmethod
-    def select(self, uncertainty: ArrayLikeWithoutSize) -> ArrayLikeWithoutSize:
+    def select(self, uncertainty: WeakArrayLike) -> WeakArrayLike:
         """Decide which predictions are accepted.
 
         Args:
@@ -104,12 +104,12 @@ def _check_per_instance[U](values: U, name: str = "uncertainty") -> U:
 
 
 @flexdispatch
-def _to_float64_numpy(uncertainty: ArrayLikeWithoutSize) -> np.ndarray:
+def _to_float64_numpy(uncertainty: WeakArrayLike) -> np.ndarray:
     """Copy a criterion array into a float64 NumPy array."""
     return np.asarray(uncertainty, dtype=np.float64)
 
 
-def _calibration_array(values: ArrayLikeWithoutSize, name: str) -> np.ndarray:
+def _calibration_array(values: WeakArrayLike, name: str) -> np.ndarray:
     """Copy per-instance calibration data to float64 NumPy and check that it is usable."""
     array = _to_float64_numpy(_check_per_instance(values, name))
     if array.shape[0] == 0:
@@ -125,7 +125,7 @@ def _calibration_array(values: ArrayLikeWithoutSize, name: str) -> np.ndarray:
 class ThresholdSelector(Selector):
     """Selector with a fixed threshold, built by ``selector(threshold=...)``."""
 
-    threshold: float
+    threshold: float | None
 
     def __init__(self, threshold: float) -> None:
         threshold = float(threshold)
@@ -139,7 +139,7 @@ class ThresholdSelector(Selector):
         return f"selector(threshold={self.threshold})"
 
     @override
-    def select(self, uncertainty: ArrayLikeWithoutSize) -> ArrayLikeWithoutSize:
+    def select(self, uncertainty: WeakArrayLike) -> WeakArrayLike:
         return cast("Any", _check_per_instance(uncertainty)) <= self.threshold
 
 
@@ -168,13 +168,13 @@ class CoverageSelector(Selector):
         return self.threshold is not None
 
     @override
-    def select(self, uncertainty: ArrayLikeWithoutSize) -> ArrayLikeWithoutSize:
+    def select(self, uncertainty: WeakArrayLike) -> WeakArrayLike:
         if not self.is_calibrated:
             msg = f"{self!r} is not calibrated. Call calibrate() first."
             raise ValueError(msg)
         return cast("Any", _check_per_instance(uncertainty)) <= self.threshold
 
-    def calibrate(self, uncertainty: ArrayLikeWithoutSize) -> Self:
+    def calibrate(self, uncertainty: WeakArrayLike) -> Self:
         """Fit the threshold on the criterion of calibration instances, a one-dimensional array without NaN.
 
         Raises:
@@ -243,13 +243,13 @@ class SGRSelector(Selector):
         return self.threshold is not None
 
     @override
-    def select(self, uncertainty: ArrayLikeWithoutSize) -> ArrayLikeWithoutSize:
+    def select(self, uncertainty: WeakArrayLike) -> WeakArrayLike:
         if not self.is_calibrated:
             msg = f"{self!r} is not calibrated. Call calibrate() first."
             raise ValueError(msg)
         return cast("Any", _check_per_instance(uncertainty)) <= self.threshold
 
-    def calibrate(self, uncertainty: ArrayLikeWithoutSize, losses: ArrayLikeWithoutSize) -> Self:
+    def calibrate(self, uncertainty: WeakArrayLike, losses: WeakArrayLike) -> Self:
         """Fit the threshold on the criterion and the zero-one losses (0 or 1) of calibration instances.
 
         Both are one-dimensional arrays of the same length without NaN.

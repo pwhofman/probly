@@ -49,6 +49,13 @@ def _noise_free_layer(predictor: nn.Module, mu: torch.Tensor) -> Heteroscedastic
     return layer
 
 
+def test_het_net_raises_without_linear_layer() -> None:
+    model = nn.Sequential(nn.ReLU(), nn.Flatten())
+
+    with pytest.raises(ValueError, match="no linear layer"):
+        het_net(model, predictor_type="logit_classifier")
+
+
 def test_het_net_layer_takes_num_samples_from_the_method() -> None:
     predictor = _het_net_predictor(num_samples=7)
 

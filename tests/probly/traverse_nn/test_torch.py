@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from probly.traverse_nn import find_layer, find_layers, is_first_layer, nn_compose
-from pytraverse import CLONE, TRAVERSE_REVERSED, State, traverse, traverser
+from probly.traverse_nn import MODIFIED, find_layer, find_layers, is_first_layer, nn_compose
+from pytraverse import CLONE, TRAVERSE_REVERSED, State, Traverser, traverse, traverse_with_state, traverser
 
 torch = pytest.importorskip("torch")
 
@@ -91,3 +91,33 @@ class TestFirstLayerDetection:
         model = nn.Sequential(nn.Conv2d(1, 2, 3), nn.ReLU(), nn.Flatten(), nn.Linear(8, 3))
 
         assert _modules_with_parameters_seen_as_first_layer(model, reverse=False) == [model[0]]
+
+
+@traverser
+def _replace_linear(obj: nn.Module, state: State) -> tuple[nn.Module, State]:
+    return (nn.Identity() if isinstance(obj, nn.Linear) else obj), state
+
+
+def _modified(model: nn.Module, custom_traverser: Traverser[nn.Module]) -> bool:
+    _, state = traverse_with_state(model, nn_compose(custom_traverser), init={CLONE: False})
+    return state[MODIFIED]
+
+
+class TestModified:
+    """``nn_compose`` records in ``MODIFIED`` whether a custom traverser has modified a layer."""
+
+    def test_is_set_when_a_layer_is_replaced(self) -> None:
+        assert _modified(nn.Sequential(nn.ReLU(), nn.Linear(2, 2)), _replace_linear)
+
+    def test_is_not_set_when_no_layer_is_replaced(self) -> None:
+        assert not _modified(nn.Sequential(nn.ReLU(), nn.Flatten()), _replace_linear)
+
+    def test_traverser_that_modifies_a_layer_in_place_sets_it_itself(self) -> None:
+        @traverser
+        def zero_weights(obj: nn.Module, state: State) -> tuple[nn.Module, State]:
+            if isinstance(obj, nn.Linear):
+                nn.init.zeros_(obj.weight)
+                state[MODIFIED] = True
+            return obj, state
+
+        assert _modified(nn.Sequential(nn.ReLU(), nn.Linear(2, 2)), zero_weights)

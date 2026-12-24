@@ -1,36 +1,66 @@
+# The _binary_clf_curve helper below is adapted from scikit-learn
+# (sklearn/metrics/_ranking.py), distributed under the BSD 3-Clause License:
+#
+# BSD 3-Clause License
+#
+# Copyright (c) 2007-2026 The scikit-learn developers.
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# * Redistributions of source code must retain the above copyright notice, this
+#   list of conditions and the following disclaimer.
+#
+# * Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+# * Neither the name of the copyright holder nor the names of its
+#   contributors may be used to endorse or promote products derived from
+#   this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+# OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 """NumPy implementation of Metrics."""
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, NoReturn
 
 import numpy as np
 from scipy.optimize import linprog
 
-from probly.representation.conformal_set.numpy import NumpyIntervalConformalSet, NumpyOneHotConformalSet
 from probly.representation.credal_set.numpy import (
     NumpyConvexCredalSet,
     NumpyDiscreteCredalSet,
-    NumpyDistanceBasedCredalSet,
-    NumpyProbabilityIntervalsCredalSet,
     NumpySingletonCredalSet,
 )
 from probly.representation.distribution._common import CategoricalDistribution
 from probly.representation.sample import Sample
 
 from ._common import (
-    CREDAL_ROUND_DECIMALS,
+    CREDAL_COVERAGE_EPSILON,
+    _asarray_like,
     _expected_loss,
+    _floating,
+    _label_values,
     _log_probabilities,
     _one_hot_argmax,
     _probabilities,
+    _validate_epsilon,
     _validate_labels,
-    average_interval_width,
     classwise_ece,
     convex_hull_coverage,
-    coverage,
-    efficiency,
     expected_calibration_error,
     precision_recall_curve,
     roc_curve,
@@ -43,7 +73,7 @@ if TYPE_CHECKING:
 def _binary_clf_curve(y_true: np.ndarray, y_score: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Count false and true positives at every score threshold, along the last axis.
 
-    Adapted from scikit-learn's ``sklearn.metrics._ranking._binary_clf_curve`` (BSD-3-Clause). Samples are
+    Adapted from scikit-learn's ``sklearn.metrics._ranking._binary_clf_curve`` (BSD-3-Clause, see header). Samples are
     ranked by decreasing score and the counts after accepting each sample are recorded. Equal scores form a
     single threshold: sklearn keeps only the last index of every run of equal scores, which makes the number
     of thresholds depend on the data, whereas this batched version maps every sample to the last index of its
@@ -202,281 +232,26 @@ def numpy_roc_curve(y_true: np.ndarray, y_score: np.ndarray) -> tuple[np.ndarray
 # --- Predicted-set metrics ----------------------------------------------------
 
 
-def _interval_dominance_mask(lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
-    """Return the boolean mask of classes selected by the interval-dominance rule.
-
-    A class ``y`` is selected when its upper probability is at least the
-    maximum lower probability across all classes; equivalently, when no other
-    class strictly dominates it under the credal set's lower/upper envelope.
-
-    Args:
-        lower: Lower probability envelope of shape ``(..., C)``.
-        upper: Upper probability envelope of shape ``(..., C)``.
-
-    Returns:
-        Boolean array of shape ``(..., C)`` indicating selected classes.
-    """
-    threshold = np.max(lower, axis=-1, keepdims=True)
-    return upper >= threshold
+@_asarray_like.register(np.ndarray)
+def _numpy_asarray_like(_: np.ndarray, values: object) -> np.ndarray:
+    """Convert values to a NumPy array."""
+    return np.asarray(values)
 
 
-def _onehot_membership(mask: np.ndarray, y_true: np.ndarray) -> np.ndarray:
-    """Look up the membership flag for the true class along the last axis.
-
-    Args:
-        mask: Boolean class-membership mask of shape ``(..., C)``.
-        y_true: Integer class labels of shape ``(...,)``.
-
-    Returns:
-        Boolean array of shape ``(...,)`` with ``True`` where the true class
-        is in the predicted set.
-    """
+@_label_values.register(np.ndarray)
+def _numpy_label_values(values: np.ndarray, y_true: object) -> np.ndarray:
+    """Look up the entry at the class label of each instance along the last axis."""
     indices = np.asarray(y_true, dtype=np.int64)[..., None]
-    return np.take_along_axis(mask, indices, axis=-1).squeeze(-1)
+    return np.take_along_axis(values, indices, axis=-1).squeeze(-1)
 
 
-def _envelope_coverage(lower: np.ndarray, upper: np.ndarray, y_true: np.ndarray) -> np.floating:
-    mask = _interval_dominance_mask(lower, upper)
-    return np.mean(_onehot_membership(mask, np.asarray(y_true)))
-
-
-def _envelope_efficiency(lower: np.ndarray, upper: np.ndarray) -> np.floating:
-    mask = _interval_dominance_mask(lower, upper)
-    return np.mean(mask.sum(axis=-1))
-
-
-def _envelope_average_interval_width(lower: np.ndarray, upper: np.ndarray) -> np.floating:
-    return np.mean(np.asarray(upper) - np.asarray(lower))
-
-
-@coverage.register(NumpyOneHotConformalSet)
-def _numpy_onehot_coverage(y_pred: NumpyOneHotConformalSet, y_true: np.ndarray) -> np.floating:
-    """Coverage for a one-hot conformal set."""
-    return np.mean(_onehot_membership(np.asarray(y_pred.array), np.asarray(y_true)))
-
-
-@efficiency.register(NumpyOneHotConformalSet)
-def _numpy_onehot_efficiency(y_pred: NumpyOneHotConformalSet) -> np.floating:
-    """Average cardinality of a one-hot conformal set."""
-    return np.mean(np.asarray(y_pred.array).sum(axis=-1))
-
-
-@coverage.register(NumpyIntervalConformalSet)
-def _numpy_interval_coverage(y_pred: NumpyIntervalConformalSet, y_true: np.ndarray) -> np.floating:
-    """Coverage for an interval conformal set."""
-    arr = np.asarray(y_pred.array)
-    y = np.asarray(y_true)
-    return np.mean((y >= arr[..., 0]) & (y <= arr[..., 1]))
-
-
-@efficiency.register(NumpyIntervalConformalSet)
-def _numpy_interval_efficiency(y_pred: NumpyIntervalConformalSet) -> np.floating:
-    """Average width of an interval conformal set."""
-    arr = np.asarray(y_pred.array)
-    return np.mean(arr[..., 1] - arr[..., 0])
-
-
-@coverage.register(NumpySingletonCredalSet)
-def _numpy_singleton_coverage(y_pred: NumpySingletonCredalSet, y_true: np.ndarray) -> np.floating:
-    """Top-1 coverage for a singleton credal set (degenerate to argmax accuracy)."""
-    probs = np.asarray(y_pred.array.probabilities)
-    predicted = np.argmax(probs, axis=-1)
-    return np.mean(predicted == np.asarray(y_true))
-
-
-@efficiency.register(NumpySingletonCredalSet)
-def _numpy_singleton_efficiency(_: NumpySingletonCredalSet) -> np.floating:
-    """A singleton credal set always yields a single predicted class."""
-    return np.float64(1.0)
-
-
-@coverage.register(NumpyDiscreteCredalSet)
-def _numpy_discrete_coverage(y_pred: NumpyDiscreteCredalSet, y_true: np.ndarray) -> np.floating:
-    """Coverage for a discrete credal set: any vertex's argmax matches the true class."""
-    probs = np.asarray(y_pred.array.probabilities)
-    argmax_per_vertex = np.argmax(probs, axis=-1)
-    y = np.asarray(y_true)[..., None]
-    return np.mean(np.any(argmax_per_vertex == y, axis=-1))
-
-
-@efficiency.register(NumpyDiscreteCredalSet)
-def _numpy_discrete_efficiency(y_pred: NumpyDiscreteCredalSet) -> np.floating:
-    """Average number of distinct argmax classes across the vertex set."""
-    probs = np.asarray(y_pred.array.probabilities)
-    num_classes = probs.shape[-1]
-    argmax_per_vertex = np.argmax(probs, axis=-1)
-    classes_picked = (argmax_per_vertex[..., None] == np.arange(num_classes)).any(axis=-2)
-    return np.mean(classes_picked.sum(axis=-1))
-
-
-def _numpy_credal_containment_coverage(lower: np.ndarray, upper: np.ndarray, y_true: np.ndarray) -> np.floating:
-    """Fraction of instances whose target lies inside the credal set's envelope.
-
-    Dispatches on the shape of ``y_true``:
-
-    * **Integer class labels** (``y_true.ndim == lower.ndim - 1``): covered when
-      the true class is selected by the interval-dominance rule, i.e.
-      ``upper[y] >= max_k lower[k]``.
-    * **Probability vectors** (``y_true.ndim == lower.ndim``): covered when
-      ``lower[k] <= y_true[k] <= upper[k]`` for all classes ``k``.
-
-    Args:
-        lower: Lower probability envelope of shape ``(..., C)``.
-        upper: Upper probability envelope of shape ``(..., C)``.
-        y_true: Integer class labels of shape ``(...)`` or target probability
-            vectors of shape ``(..., C)``.
-
-    Returns:
-        Mean containment indicator as a scalar float.
-    """
-    y = np.asarray(y_true)
-    if y.ndim < lower.ndim:
-        # Integer class labels: interval-dominance rule.
-        threshold = np.max(lower, axis=-1, keepdims=True)
-        mask = upper >= threshold
-        indices = y.astype(np.int64)[..., np.newaxis]
-        covered = np.take_along_axis(mask, indices, axis=-1).squeeze(-1)
-    else:
-        # Probability vectors: containment in [lower, upper] for all classes.
-        # Round before comparing so that tiny floating-point residuals in the
-        # lower envelope (softmax is never exactly 0) do not incorrectly
-        # exclude a target probability of 0.
-        lower_r = np.round(lower, decimals=CREDAL_ROUND_DECIMALS)
-        upper_r = np.round(upper, decimals=CREDAL_ROUND_DECIMALS)
-        covered = np.all((lower_r <= y) & (y <= upper_r), axis=-1)
-    return np.mean(covered)
-
-
-def _numpy_credal_interval_efficiency(lower: np.ndarray, upper: np.ndarray) -> np.floating:
-    """Efficiency of a credal set as ``1 - mean(upper - lower)``.
-
-    Bounds are rounded to ``CREDAL_ROUND_DECIMALS`` decimals before subtracting
-    so floating-point residuals (e.g. softmax outputs near 0) do not perturb
-    the width.
-
-    Args:
-        lower: Lower probability envelope of shape ``(N, C)``.
-        upper: Upper probability envelope of shape ``(N, C)``.
-
-    Returns:
-        Scalar in ``(-inf, 1]``; higher means a tighter (more efficient) credal set.
-    """
-    lower_r = np.round(np.asarray(lower), decimals=CREDAL_ROUND_DECIMALS)
-    upper_r = np.round(np.asarray(upper), decimals=CREDAL_ROUND_DECIMALS)
-    return np.float64(1.0 - float(np.mean(upper_r - lower_r)))
-
-
-@coverage.register(NumpyConvexCredalSet)
-def _numpy_convex_coverage(y_pred: NumpyConvexCredalSet, y_true: np.ndarray) -> np.floating:
-    """Containment coverage for a convex credal set.
-
-    Args:
-        y_pred: Convex credal set.
-        y_true: Target probability vectors of shape ``(N, C)``.
-
-    Returns:
-        Fraction of instances where the target lies in ``[lower, upper]`` for all classes.
-    """
-    return _numpy_credal_containment_coverage(y_pred.lower(), y_pred.upper(), y_true)
-
-
-@efficiency.register(NumpyConvexCredalSet)
-def _numpy_convex_efficiency(y_pred: NumpyConvexCredalSet) -> np.floating:
-    """Interval-width efficiency for a convex credal set: ``1 - mean(upper - lower)``.
-
-    Returns:
-        Scalar efficiency; higher means a tighter credal set.
-    """
-    return _numpy_credal_interval_efficiency(y_pred.lower(), y_pred.upper())
-
-
-@coverage.register(NumpyDistanceBasedCredalSet)
-def _numpy_distance_coverage(y_pred: NumpyDistanceBasedCredalSet, y_true: np.ndarray) -> np.floating:
-    """Coverage for a distance-based (TV-ball) credal set.
-
-    With class-index targets: interval-dominance coverage on the envelope.
-
-    With first-order targets ``y_true`` of shape ``(..., C)``: distribution
-    membership ``mean(lambda_i in Q_i)`` via ``mean(TV(nominal_i, lambda_i) <= radius_i)``.
-    """
-    y_true_arr = np.asarray(y_true)
-    if y_true_arr.ndim >= 2 and y_true_arr.shape[-1] == y_pred.num_classes:
-        nominal = np.asarray(y_pred.nominal.probabilities)
-        target = y_true_arr.astype(nominal.dtype, copy=False)
-        tv = 0.5 * np.sum(np.abs(nominal - target), axis=-1)
-        radius = np.asarray(y_pred.radius, dtype=nominal.dtype)
-        return np.asarray(tv <= radius, dtype=np.float64).mean()
-    return _envelope_coverage(y_pred.lower(), y_pred.upper(), y_true)
-
-
-@efficiency.register(NumpyDistanceBasedCredalSet)
-def _numpy_distance_efficiency(y_pred: NumpyDistanceBasedCredalSet) -> np.floating:
-    """Interval-width efficiency for a distance-based credal set: ``1 - mean(upper - lower)``.
-
-    Same semantic as ``ConvexCredalSet`` and ``ProbabilityIntervalsCredalSet``:
-    higher = tighter credal set.
-    """
-    return _numpy_credal_interval_efficiency(y_pred.lower(), y_pred.upper())
-
-
-@coverage.register(NumpyProbabilityIntervalsCredalSet)
-def _numpy_probability_intervals_coverage(
-    y_pred: NumpyProbabilityIntervalsCredalSet, y_true: np.ndarray
-) -> np.floating:
-    """Containment coverage for a probability-intervals credal set.
-
-    Args:
-        y_pred: Probability-intervals credal set.
-        y_true: Target probability vectors of shape ``(N, C)``.
-
-    Returns:
-        Fraction of instances where the target lies in ``[lower, upper]`` for all classes.
-    """
-    return _numpy_credal_containment_coverage(y_pred.lower(), y_pred.upper(), y_true)
-
-
-@efficiency.register(NumpyProbabilityIntervalsCredalSet)
-def _numpy_probability_intervals_efficiency(y_pred: NumpyProbabilityIntervalsCredalSet) -> np.floating:
-    """Interval-width efficiency for a probability-intervals credal set: ``1 - mean(upper - lower)``.
-
-    Returns:
-        Scalar efficiency; higher means a tighter credal set.
-    """
-    return _numpy_credal_interval_efficiency(y_pred.lower(), y_pred.upper())
-
-
-@average_interval_width.register(NumpyConvexCredalSet)
-def _numpy_convex_average_interval_width(y_pred: NumpyConvexCredalSet) -> np.floating:
-    """Mean per-class width of the vertex-derived envelope of a convex credal set."""
-    return _envelope_average_interval_width(y_pred.lower(), y_pred.upper())
-
-
-@average_interval_width.register(NumpyDiscreteCredalSet)
-def _numpy_discrete_average_interval_width(y_pred: NumpyDiscreteCredalSet) -> np.floating:
-    """Mean per-class width of the vertex-min/vertex-max envelope of a discrete credal set."""
-    probs = np.asarray(y_pred.array.probabilities)
-    return _envelope_average_interval_width(np.min(probs, axis=-2), np.max(probs, axis=-2))
-
-
-@average_interval_width.register(NumpyDistanceBasedCredalSet)
-def _numpy_distance_average_interval_width(y_pred: NumpyDistanceBasedCredalSet) -> np.floating:
-    """Mean per-class width of the L1-clip envelope of a distance-based credal set."""
-    return _envelope_average_interval_width(y_pred.lower(), y_pred.upper())
-
-
-@average_interval_width.register(NumpyProbabilityIntervalsCredalSet)
-def _numpy_probability_intervals_average_interval_width(y_pred: NumpyProbabilityIntervalsCredalSet) -> np.floating:
-    """Mean per-class interval width of a probability-intervals credal set."""
-    return _envelope_average_interval_width(y_pred.lower(), y_pred.upper())
+@_floating.register(np.ndarray)
+def _numpy_floating(values: np.ndarray) -> np.ndarray:
+    """Cast a NumPy array to a floating dtype of at least single precision."""
+    return np.asarray(values, dtype=np.result_type(values, np.float32))
 
 
 # --- Convex-hull coverage ----------------------------------------------------
-
-
-def _validate_epsilon(epsilon: float) -> None:
-    if not math.isfinite(epsilon) or epsilon < 0.0:
-        msg = f"epsilon must be a non-negative finite float, got {epsilon!r}."
-        raise ValueError(msg)
 
 
 def _numpy_convex_hull_lp_coverage(
@@ -560,7 +335,7 @@ def _numpy_convex_convex_hull_coverage(
     y_pred: NumpyConvexCredalSet,
     y_true: NumpyCategoricalDistribution,
     *,
-    epsilon: float = 0.0,
+    epsilon: float = CREDAL_COVERAGE_EPSILON,
     **linprog_kwargs: object,
 ) -> np.floating:
     """LP-based hull coverage for a convex credal set."""
@@ -577,7 +352,7 @@ def _numpy_discrete_convex_hull_coverage(
     y_pred: NumpyDiscreteCredalSet,
     y_true: NumpyCategoricalDistribution,
     *,
-    epsilon: float = 0.0,
+    epsilon: float = CREDAL_COVERAGE_EPSILON,
     **linprog_kwargs: object,
 ) -> np.floating:
     """LP-based hull coverage for a discrete credal set (same vertex structure as Convex)."""
@@ -594,7 +369,7 @@ def _numpy_singleton_convex_hull_coverage(
     y_pred: NumpySingletonCredalSet,
     y_true: NumpyCategoricalDistribution,
     *,
-    epsilon: float = 0.0,
+    epsilon: float = CREDAL_COVERAGE_EPSILON,
     **_linprog_kwargs: object,
 ) -> np.floating:
     """Hull degenerates to a point; coverage is closed-form L1 distance test.

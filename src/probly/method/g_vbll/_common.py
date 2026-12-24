@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
-import warnings
 
 from probly.predictor import (
     LogitDistributionPredictor,
@@ -97,6 +96,9 @@ def g_vbll[**In, Out: CategoricalDistribution](
     Returns:
         A ``GVBLLPredictor`` whose ``predict(...)`` returns a
         ``CategoricalDistribution`` over the classes.
+
+    Raises:
+        ValueError: If ``base`` has no linear layer to replace.
     """
     transformed, state = traverse_with_state(
         base,
@@ -112,11 +114,8 @@ def g_vbll[**In, Out: CategoricalDistribution](
         },
     )
     if state[LAST_LAYER]:
-        warnings.warn(
-            "g_vbll() found no linear layer to replace; the model is returned without a G-VBLL layer.",
-            UserWarning,
-            stacklevel=2,
-        )
+        msg = f"g_vbll found no linear layer to replace in the base predictor of type {type(base)}."
+        raise ValueError(msg)
     return transformed
 
 

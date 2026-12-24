@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from probly.predictor import RandomPredictor
 from probly.transformation.transformation import predictor_transformation
-from probly.traverse_nn import is_first_layer, nn_compose
-from pytraverse import CLONE, GlobalVariable, flexdispatch_traverser, traverse
+from probly.traverse_nn import MODIFIED, is_first_layer, nn_compose
+from pytraverse import CLONE, GlobalVariable, flexdispatch_traverser, traverse_with_state
 
 if TYPE_CHECKING:
     from flax.nnx.rnglib import Rngs, RngStream
@@ -66,12 +66,19 @@ def dropout[T: Predictor](
 
     Returns:
         The DropOut predictor.
+
+    Raises:
+        ValueError: If ``p`` is outside ``[0, 1]`` or ``base`` has no layer to prepend a dropout layer to.
     """
     if p < 0 or p > 1:
         msg = f"The probability p must be between 0 and 1, but got {p} instead."
         raise ValueError(msg)
-    return traverse(
+    transformed, state = traverse_with_state(
         base,
         nn_compose(dropout_traverser),
         init={P: p, CLONE: True, RNG_COLLECTION: rng_collection, RNGS: rngs, SHARED_MASK: shared_mask},
     )
+    if not state[MODIFIED]:
+        msg = f"dropout found no layer to prepend a dropout layer to in the base predictor of type {type(base)}."
+        raise ValueError(msg)
+    return transformed

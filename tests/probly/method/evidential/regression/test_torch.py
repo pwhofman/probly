@@ -24,6 +24,10 @@ class TestEvidentialRegression:
 
         assert new_model is not original_model
 
+    def test_model_without_linear_layer_raises(self) -> None:
+        with pytest.raises(ValueError, match="found no linear layer"):
+            evidential_regression(nn.Sequential(nn.ReLU(), nn.Flatten()))
+
     def test_replaces_only_last_linear_layer(self, torch_model_small_2d_2d: nn.Sequential) -> None:
         """Tests if evidential_regression *only* replaces the last linear layer.
 

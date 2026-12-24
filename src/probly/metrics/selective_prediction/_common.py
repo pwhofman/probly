@@ -179,8 +179,8 @@ def check_inputs(criterion: object, losses: object) -> int:
     Raises:
         ValueError: If the shapes do not match, are not one-dimensional or are empty.
     """
-    criterion_shape = tuple(criterion.shape)  # ty:ignore[unresolved-attribute]
-    losses_shape = tuple(losses.shape)  # ty:ignore[unresolved-attribute]
+    criterion_shape = tuple(criterion.shape)  # ty:ignore[missing-attribute]
+    losses_shape = tuple(losses.shape)  # ty:ignore[missing-attribute]
     if len(criterion_shape) != 1 or criterion_shape != losses_shape or criterion_shape[0] == 0:
         msg = (
             "criterion and losses must be one-dimensional with the same, nonzero length, "

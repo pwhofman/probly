@@ -11,7 +11,7 @@ from probly.representation.distribution import CategoricalDistribution, create_c
 from probly.representer import Representer, representer
 from probly.transformation.transformation import predictor_transformation
 from probly.traverse_nn import nn_compose
-from pytraverse import CLONE, TRAVERSE_REVERSED, GlobalVariable, flexdispatch_traverser, traverse
+from pytraverse import CLONE, TRAVERSE_REVERSED, GlobalVariable, flexdispatch_traverser, traverse_with_state
 
 
 class HetNetRepresentation[T](CategoricalDistribution[T]):
@@ -63,8 +63,11 @@ def het_net[**In, Out: CategoricalDistribution](
 
     Returns:
         The HetNets predictor.
+
+    Raises:
+        ValueError: If ``base`` has no linear layer to replace.
     """
-    return traverse(
+    transformed, state = traverse_with_state(
         base,
         nn_compose(het_net_traverser),
         init={
@@ -77,6 +80,10 @@ def het_net[**In, Out: CategoricalDistribution](
             NUM_SAMPLES: num_samples,
         },
     )
+    if state[LAST_LAYER]:
+        msg = f"het_net found no linear layer to replace in the base predictor of type {type(base)}."
+        raise ValueError(msg)
+    return transformed
 
 
 @predict.register(HetNetPredictor)
