@@ -8,21 +8,21 @@ authors:
 ---
 
 Machine learning models are increasingly used in settings where the reliability of a prediction matters.
-An image classifier trained on dogs, foxes, and cats will assign a photo of a wolf to one of these three classes, often with high confidence. Nothing in its answer shows that the model has never seen a wolf.
+An image classifier trained on dogs, foxes, and cats will assign a photo of a wolf to one of these three classes, often with high confidence. Nothing in its answer shows that the model has never seen a wolf before.
 Representing and quantifying such predictive uncertainty has therefore become a central topic in machine learning, and a broad range of methods has been proposed, based on Bayesian inference, ensembles, conformal prediction, and, more recently, credal sets. However, these methods are largely scattered across different repositories and libraries, which hinders both their use in practice and a meaningful comparison.
 [`probly`](https://github.com/pwhofman/probly) is an open-source Python package that consolidates uncertainty quantification in machine learning and provides user-friendly access to these methods in a single framework.
 
 <!--more-->
 
-`probly` is presented in the paper *probly: Uncertainty-Aware Machine Learning* [1], which was selected as an oral at NeurIPS 2026. The paper is joint work by Paul Hofman, Clemens Damke, Timo Löhr, Santo M. A. R. Thies, Alireza Javanmardi, Valentin Margraf, Jakub Paplhám, Yusuf Sale, Eyke Hüllermeier, and Maximilian Muschalik.
+`probly` is presented in the paper "probly: Uncertainty-Aware Machine Learning" [1], which was selected for oral presentation at NeurIPS 2026. The paper is joint work by Paul Hofman, Clemens Damke, Timo Löhr, Santo M. A. R. Thies, Alireza Javanmardi, Valentin Margraf, Jakub Paplhám, Yusuf Sale, Eyke Hüllermeier, and Maximilian Muschalik.
 It covers the package as a whole, including first- and second-order uncertainty representations, uncertainty measures, conformal prediction, calibration, a benchmark study, and applications to language models, graphs, and data streams. In this post we focus on methods related to imprecise probabilities, in particular credal sets.
 We first recall how imprecise probabilities (IP) can represent uncertainty in machine learning and give a brief overview of how `probly` works before focusing on the support of IP in the package, namely their representations, the available credal prediction methods, the necessary uncertainty quantification, an evaluation with first-order data, and the final decision-making.
 
 ## Imprecise probabilities for uncertainty in machine learning
 
-The theory of imprecise probabilities starts from the observation that a single probability distribution can be too precise a description of the available knowledge [2, 3].
-In particular, it cannot express how little is known.
-The theory offers several models that address this limitation, among them lower and upper probabilities, belief functions, possibility measures, and p-boxes.
+The theory of imprecise probabilities starts from the observation that a single probability distribution may suggest an unjustified degree of precision [2, 3].
+In particular, it cannot properly express a lack of knowledge about the true distribution.
+Generalized uncertainty theories offer several models that address this limitation, including lower and upper probabilities, belief functions, possibility measures, and p-boxes.
 Machine learning has mostly adopted the *credal set*, a set \(\mathcal{Q}\) of probability distributions that is typically closed and convex.
 Roughly speaking, the less is known, the larger the set.
 More formally, a credal set induces a lower and an upper probability for each event \(A\),
@@ -38,7 +38,7 @@ In supervised classification, a query instance \(x\) comes with a label from a f
 A standard probabilistic classifier is a map \(h \colon \mathcal{X} \to \mathbb{P}(\mathcal{Y})\) into the probability simplex and thus commits to a single distribution for every instance.
 Such a prediction is subject to two kinds of uncertainty [4].
 *Aleatoric* uncertainty is the randomness in the data itself: a blurry photo may be compatible with both dog and fox, and no amount of training data will change that.
-*Epistemic* uncertainty is the learner's lack of knowledge about \(p(\cdot \mid x)\), as for the photo of a wolf from the introduction, and it shrinks as more data arrive.
+*Epistemic* uncertainty is the learner's lack of knowledge about \(p(\cdot \mid x)\), like for the photo of a wolf from the introduction, and it shrinks as more data arrive.
 The predicted distribution expresses the first kind but not the second, and this is exactly the lack of knowledge that imprecise probabilities are designed to represent.
 
 A *credal predictor* therefore returns a credal set of candidates for \(p(\cdot \mid x)\) instead of a single distribution,
@@ -51,7 +51,7 @@ Such a set expresses both kinds of uncertainty.
 Its location in the simplex reflects aleatoric uncertainty, and its size, visible for instance in the gaps between lower and upper class probabilities, reflects epistemic uncertainty.
 In the literature on imprecise probabilities, these two components are also known as *conflict* and *non-specificity*.
 
-Credal sets are the focus of this post, but they are only one of the uncertainty representations in `probly`.
+Credal sets are the focus of this post, but they are only one of the uncertainty representations supported by `probly`.
 The package also supports alternatives such as second-order distributions, that is, distributions over probability distributions.
 The figure below gives an overview.
 
