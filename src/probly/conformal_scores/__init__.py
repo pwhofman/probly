@@ -10,6 +10,7 @@ from .inner_product import InnerProductScore, inner_product_score, inner_product
 from .kullback_leibler import KLDivergenceScore, kl_divergence_score, kl_divergence_score_func
 from .lac import lac_score
 from .raps import RAPSScore, raps_score
+from .rps import rps_score
 from .saps import SAPSScore, saps_score
 from .total_variation import TVScore, tv_score, tv_score_func
 from .uacqr import uacqr_score
@@ -41,6 +42,7 @@ __all__ = [
     "kl_divergence_score_func",
     "lac_score",
     "raps_score",
+    "rps_score",
     "saps_score",
     "tv_score",
     "tv_score_func",

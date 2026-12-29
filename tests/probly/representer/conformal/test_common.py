@@ -14,13 +14,16 @@ from probly.conformal_scores import (
     cqr_r_score,
     cqr_score,
     lac_score,
+    rps_score,
 )
 from probly.method.conformal import (
+    RPSConformalSetPredictor,
     conformal_absolute_error,
     conformal_aps,
     conformal_cqr,
     conformal_cqr_r,
     conformal_lac,
+    conformal_rps,
     conformal_uacqr,
 )
 from probly.representer import representer
@@ -35,6 +38,16 @@ class DummyClassifier(BaseEstimator):
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
         probs = np.array([0.6, 0.3, 0.1], dtype=float)
         return np.repeat(probs[None, :], len(x), axis=0)
+
+
+class DummyOrdinalClassifier(BaseEstimator):
+    """Simple classifier that returns its input rows as class probabilities."""
+
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        return self.predict_proba(x)
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        return np.asarray(x, dtype=float)
 
 
 class DummyRegressor(BaseEstimator):
@@ -91,6 +104,24 @@ def test_classification_prediction_set_with_callable_class_score() -> None:
     expected = expected_scores <= calibrated.conformal_quantile
 
     np.testing.assert_array_equal(output.array, expected)
+
+
+def test_ordinal_prediction_set_with_rps_score() -> None:
+    probs = np.random.default_rng(0).dirichlet(np.ones(5), size=40)
+    y_calib = np.arange(30) % 5
+
+    predictor = conformal_rps(DummyOrdinalClassifier())
+    calibrated = calibrate(predictor, 0.2, y_calib, probs[:30])
+    assert isinstance(calibrated, RPSConformalSetPredictor)
+
+    output = representer(calibrated).predict(probs[30:])
+    expected = rps_score(probs[30:], None) <= calibrated.conformal_quantile
+    np.testing.assert_array_equal(output.array, expected)
+
+    # RPS sets are intervals of adjacent labels.
+    for members in output.array:
+        included = np.flatnonzero(members)
+        np.testing.assert_array_equal(included, np.arange(included[0], included[-1] + 1))
 
 
 def test_regression_prediction_set_with_absolute_error_score() -> None:

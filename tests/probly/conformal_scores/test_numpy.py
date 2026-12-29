@@ -12,6 +12,7 @@ from probly.conformal_scores import (
     dirichlet_rl_score_func,
     inner_product_score_func,
     kl_divergence_score_func,
+    rps_score,
     tv_score_func,
     wasserstein_distance_score_func,
 )
@@ -38,6 +39,7 @@ class TestClassificationTargets(ClassificationTargetSuite):
     "score",
     [
         APSScore(randomized=False),
+        rps_score,
         SAPSScore(randomized=False, lambda_val=0.3),
         inner_product_score_func,
         kl_divergence_score_func,

@@ -12,6 +12,7 @@ from probly.transformation.conformal import (
     LACConformalSetPredictor,
     RAPSConformalSetPredictor,
     RegressionConformalSetPredictor,
+    RPSConformalSetPredictor,
     SAPSConformalSetPredictor,
     UACQRConformalSetPredictor,
     conformal_absolute_error,
@@ -20,6 +21,7 @@ from probly.transformation.conformal import (
     conformal_cqr_r,
     conformal_lac,
     conformal_raps,
+    conformal_rps,
     conformal_saps,
     conformal_uacqr,
 )
@@ -33,6 +35,7 @@ __all__ = [
     "ConformalSetPredictor",
     "LACConformalSetPredictor",
     "RAPSConformalSetPredictor",
+    "RPSConformalSetPredictor",
     "RegressionConformalSetPredictor",
     "SAPSConformalSetPredictor",
     "UACQRConformalSetPredictor",
@@ -42,6 +45,7 @@ __all__ = [
     "conformal_cqr_r",
     "conformal_lac",
     "conformal_raps",
+    "conformal_rps",
     "conformal_saps",
     "conformal_uacqr",
 ]

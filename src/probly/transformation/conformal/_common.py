@@ -16,6 +16,7 @@ from probly.conformal_scores import (
     cqr_r_score,
     cqr_score,
     lac_score,
+    rps_score,
     uacqr_score,
 )
 from probly.predictor import (
@@ -102,6 +103,11 @@ class SAPSConformalSetPredictor[**In, T](ClassificationConformalSetPredictor[In,
 @runtime_checkable
 class RAPSConformalSetPredictor[**In, T](ClassificationConformalSetPredictor[In, T], Protocol):
     """Conformal predictor specialized for RAPS."""
+
+
+@runtime_checkable
+class RPSConformalSetPredictor[**In, T](ClassificationConformalSetPredictor[In, T], Protocol):
+    """Conformal predictor specialized for RPS."""
 
 
 @runtime_checkable
@@ -320,6 +326,19 @@ def conformal_raps[**In, T, Out](
     )
 
 
+@predictor_transformation(
+    permitted_predictor_types=(ProbabilisticClassifier, LogitClassifier), preserve_predictor_type=False
+)
+@RPSConformalSetPredictor.register_factory
+def conformal_rps[**In, T, Out](base: Predictor[In, Out]) -> RPSConformalSetPredictor[In, T]:
+    """Create an RPS conformal predictor wrapper for ordinal classification based on :cite:`haasReliableConformal2026`.
+
+    The classes predicted by ``base`` are assumed to be in their ordinal order. The resulting
+    prediction sets are contiguous in that order.
+    """
+    return conformal_generator(base, rps_score)  # ty:ignore[invalid-argument-type]
+
+
 @predictor_transformation(permitted_predictor_types=None, preserve_predictor_type=False)
 @AbsoluteErrorConformalSetPredictor.register_factory
 def conformal_absolute_error[**In, T, Out](base: Predictor[In, Out]) -> AbsoluteErrorConformalSetPredictor[In, T]:
@@ -357,6 +376,7 @@ __all__ = [
     "ConformalSetPredictor",
     "LACConformalSetPredictor",
     "RAPSConformalSetPredictor",
+    "RPSConformalSetPredictor",
     "SAPSConformalSetPredictor",
     "UACQRConformalSetPredictor",
     "_ConformalPredictorBase",
@@ -367,6 +387,7 @@ __all__ = [
     "conformal_generator",
     "conformal_lac",
     "conformal_raps",
+    "conformal_rps",
     "conformal_saps",
     "conformal_uacqr",
 ]

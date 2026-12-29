@@ -14,6 +14,7 @@ from probly.conformal_scores import (
     cqr_score,
     lac_score,
     raps_score,
+    rps_score,
     saps_score,
 )
 from probly.conformal_scores.aps._common import numpy_compute_aps_score
@@ -24,6 +25,7 @@ from probly.conformal_scores.uacqr._common import numpy_compute_uacqr_score_func
 
 def test_non_conformity_score_protocol_accepts_functions_and_callables() -> None:
     assert isinstance(lac_score, NonConformityScore)
+    assert isinstance(rps_score, NonConformityScore)
     assert isinstance(cqr_score, NonConformityScore)
     assert isinstance(APSScore(), NonConformityScore)
 
