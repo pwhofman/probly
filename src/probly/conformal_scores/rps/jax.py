@@ -28,12 +28,23 @@ def jax_compute_rps_score(probs: Array, y_cal: Array | None = None) -> Array:
     # cumulative probabilities F(1), ..., F(K - 1)
     cdf = jnp.cumsum(probs_jnp, axis=-1)[..., :-1]
 
-    # a label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold
-    below = jnp.cumsum(cdf**2, axis=-1)
-    above = jnp.flip(jnp.cumsum(jnp.flip((1.0 - cdf) ** 2, axis=-1), axis=-1), axis=-1)
+    # A label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold.
+    # All labels pay the smaller of the two. In addition, the labels above a threshold with
+    # F(k) >= 0.5 pay 2 F(k) - 1 and the labels up to a threshold with F(k) < 0.5 pay 1 - 2 F(k).
+    # The two running sums add non-negative terms only and one of them is exactly zero on either
+    # side of the median, so the scores do not increase towards the median and do not decrease
+    # after it in floating point either. Tied labels are then never reordered by rounding and
+    # {y : s(x, y) <= q} is an interval for every q. This relies on running sums of non-negative
+    # terms being non-decreasing. XLA does not sum long axes sequentially, so with several hundred
+    # classes or more it holds only up to rounding.
+    past_median = cdf >= 0.5
+    shared = jnp.sum(jnp.where(past_median, 1.0 - cdf, cdf) ** 2, axis=-1, keepdims=True)
+    rise = jnp.cumsum(jnp.where(past_median, 2.0 * cdf - 1.0, 0.0), axis=-1)
+    fall = jnp.flip(jnp.cumsum(jnp.flip(jnp.where(past_median, 0.0, 1.0 - 2.0 * cdf), axis=-1), axis=-1), axis=-1)
 
     zeros = jnp.zeros_like(probs_jnp[..., :1])
-    scores = (jnp.concatenate([zeros, below], axis=-1) + jnp.concatenate([above, zeros], axis=-1)) / (n_classes - 1)
+    scores = shared + jnp.concatenate([zeros, rise], axis=-1) + jnp.concatenate([fall, zeros], axis=-1)
+    scores = scores / (n_classes - 1)
     if y_cal is not None:
         labels = jnp.asarray(y_cal, dtype=jnp.int32)
         if labels.shape != probs_jnp.shape[:-1]:

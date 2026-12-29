@@ -29,12 +29,23 @@ def torch_compute_rps_score(probs: torch.Tensor, y_cal: torch.Tensor | None = No
     # cumulative probabilities F(1), ..., F(K - 1)
     cdf = torch.cumsum(probs_torch, dim=-1)[..., :-1]
 
-    # a label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold
-    below = torch.cumsum(cdf**2, dim=-1)
-    above = torch.flip(torch.cumsum(torch.flip((1.0 - cdf) ** 2, dims=(-1,)), dim=-1), dims=(-1,))
+    # A label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold.
+    # All labels pay the smaller of the two. In addition, the labels above a threshold with
+    # F(k) >= 0.5 pay 2 F(k) - 1 and the labels up to a threshold with F(k) < 0.5 pay 1 - 2 F(k).
+    # The two running sums add non-negative terms only and one of them is exactly zero on either
+    # side of the median, so the scores do not increase towards the median and do not decrease
+    # after it in floating point either. Tied labels are then never reordered by rounding and
+    # {y : s(x, y) <= q} is an interval for every q.
+    past_median = cdf >= 0.5
+    shared = torch.sum(torch.where(past_median, 1.0 - cdf, cdf) ** 2, dim=-1, keepdim=True)
+    rise = torch.cumsum(torch.where(past_median, 2.0 * cdf - 1.0, 0.0), dim=-1)
+    fall = torch.flip(
+        torch.cumsum(torch.flip(torch.where(past_median, 0.0, 1.0 - 2.0 * cdf), dims=(-1,)), dim=-1), dims=(-1,)
+    )
 
     zeros = torch.zeros_like(probs_torch[..., :1])
-    scores = (torch.cat([zeros, below], dim=-1) + torch.cat([above, zeros], dim=-1)) / (n_classes - 1)
+    scores = shared + torch.cat([zeros, rise], dim=-1) + torch.cat([fall, zeros], dim=-1)
+    scores = scores / (n_classes - 1)
     if y_cal is not None:
         labels = torch.as_tensor(y_cal, device=probs_torch.device, dtype=torch.long)
         if tuple(labels.shape) != tuple(probs_torch.shape[:-1]):

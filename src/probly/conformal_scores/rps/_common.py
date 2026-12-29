@@ -45,12 +45,21 @@ def numpy_compute_rps_score(probs: np.ndarray | ArrayLike, y_cal: np.ndarray | A
     # cumulative probabilities F(1), ..., F(K - 1)
     cdf = np.cumsum(probs_np, axis=-1)[..., :-1]
 
-    # a label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold
-    below = np.cumsum(cdf**2, axis=-1)
-    above = np.flip(np.cumsum(np.flip((1.0 - cdf) ** 2, axis=-1), axis=-1), axis=-1)
+    # A label pays F(k)^2 at every threshold below it and (1 - F(k))^2 at every other threshold.
+    # All labels pay the smaller of the two. In addition, the labels above a threshold with
+    # F(k) >= 0.5 pay 2 F(k) - 1 and the labels up to a threshold with F(k) < 0.5 pay 1 - 2 F(k).
+    # The two running sums add non-negative terms only and one of them is exactly zero on either
+    # side of the median, so the scores do not increase towards the median and do not decrease
+    # after it in floating point either. Tied labels are then never reordered by rounding and
+    # {y : s(x, y) <= q} is an interval for every q.
+    past_median = cdf >= 0.5
+    shared = np.sum(np.where(past_median, 1.0 - cdf, cdf) ** 2, axis=-1, keepdims=True)
+    rise = np.cumsum(np.where(past_median, 2.0 * cdf - 1.0, 0.0), axis=-1)
+    fall = np.flip(np.cumsum(np.flip(np.where(past_median, 0.0, 1.0 - 2.0 * cdf), axis=-1), axis=-1), axis=-1)
 
     zeros = np.zeros_like(probs_np[..., :1])
-    scores = (np.concatenate([zeros, below], axis=-1) + np.concatenate([above, zeros], axis=-1)) / (n_classes - 1)
+    scores = shared + np.concatenate([zeros, rise], axis=-1) + np.concatenate([fall, zeros], axis=-1)
+    scores = scores / (n_classes - 1)
     if y_cal is not None:
         labels = np.asarray(y_cal, dtype=np.intp)
         if labels.shape != probs_np.shape[:-1]:

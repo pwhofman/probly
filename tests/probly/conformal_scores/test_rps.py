@@ -1,13 +1,16 @@
 """Tests for the RPS nonconformity score across backends and adapters.
 
 Covers the reference values and set expansions of Haas et al. (2026), the
-properties the paper proves for the score, torch and jax dispatch parity with
-the numpy implementation, label shape validation, zero-dim and single-class
-rejection, the categorical-distribution and sample adapters, and the
-unsupported-type fallback path.
+properties the paper proves for the score, contiguous sublevel sets for
+predictions with tied scores, torch and jax dispatch parity with the numpy
+implementation, label shape validation, zero-dim and single-class rejection,
+the categorical-distribution and sample adapters, and the unsupported-type
+fallback path.
 """
 
 from __future__ import annotations
+
+from itertools import combinations
 
 import numpy as np
 import pytest
@@ -28,6 +31,9 @@ RPS_MULTIMODAL = np.array([0.4317, 0.2267, 0.0817, 0.1367, 0.2117])
 # columns of Tables 1 and 2. Labels are 1-based there.
 TABLE_1 = [({3}, 0.92), ({3, 4}, 0.54), ({2, 3, 4}, 0.24), ({2, 3, 4, 5}, 0.06), ({1, 2, 3, 4, 5}, 0.00)]
 TABLE_2 = [({3}, 1.04), ({3, 4}, 0.65), ({3, 4, 5}, 0.30), ({2, 3, 4, 5}, 0.09), ({1, 2, 3, 4, 5}, 0.00)]
+
+# F(2) = F(3) = 0.5: the median is not unique and the labels 2, 3 and 4 (1-based) have the same score.
+P_MEDIAN_PLATEAU = np.array([0.05, 0.45, 0.0, 0.45, 0.0, 0.05])
 
 
 def _torch():
@@ -61,6 +67,33 @@ def _ordinal_risk(probs: np.ndarray, members: np.ndarray) -> float:
 
 def _random_probs(n_classes: int, n_rows: int = 25) -> np.ndarray:
     return np.random.default_rng(n_classes).dirichlet(np.ones(n_classes), size=n_rows)
+
+
+def _vote_fractions(n_votes: int, n_classes: int) -> np.ndarray:
+    """Return every way to split ``n_votes`` votes among ``n_classes`` classes, as probabilities."""
+    n_slots = n_votes + n_classes - 1
+    dividers = np.array(list(combinations(range(n_slots), n_classes - 1)))
+    first = np.full((len(dividers), 1), -1)
+    last = np.full((len(dividers), 1), n_slots)
+    return (np.diff(np.concatenate([first, dividers, last], axis=-1), axis=-1) - 1) / n_votes
+
+
+def _sublevel_sets_are_intervals(scores: np.ndarray) -> np.ndarray:
+    """Check per row that ``{y : s(x, y) <= s(x, y')}`` is a run of adjacent labels for every ``y'``."""
+    members = scores[..., np.newaxis, :] <= scores[..., :, np.newaxis]
+    n_runs = members[..., 0].astype(int) + np.sum(members[..., 1:] & ~members[..., :-1], axis=-1)
+    return np.all(n_runs == 1, axis=-1)
+
+
+def _scores_as_numpy(backend: str, probs: np.ndarray) -> np.ndarray:
+    """Score ``probs`` with the given backend and return the result as a numpy array."""
+    if backend == "torch":
+        torch = _torch()
+        return rps_score(torch.tensor(probs)).numpy()
+    if backend == "jax":
+        _, jnp = _jax_modules()
+        return np.asarray(rps_score(jnp.asarray(probs)))
+    return rps_score(probs)
 
 
 class TestRPSReference:
@@ -131,6 +164,31 @@ class TestRPSProperties:
         flat = rps_score(probs.reshape(-1, 4), labels.reshape(-1))
         np.testing.assert_allclose(rps_score(probs, labels), flat.reshape(labels.shape))
         assert rps_score(probs).shape == probs.shape
+
+
+@pytest.mark.parametrize("backend", ["numpy", "torch", "jax"])
+class TestRPSTies:
+    """Sublevel sets stay intervals when rounding could reorder tied scores.
+
+    Labels on a plateau of the cumulative distribution at 0.5 have equal scores. If they are
+    not also equal, or at least ordered towards the median, in floating point, the set at a
+    threshold equal to one of them skips a label.
+    """
+
+    def test_median_plateau(self, backend: str) -> None:
+        scores = _scores_as_numpy(backend, P_MEDIAN_PLATEAU)
+        assert _sublevel_sets_are_intervals(scores)
+        # the minimum is shared by the three labels of the plateau
+        assert set(np.flatnonzero(scores <= scores[1]).tolist()) == {1, 2, 3}
+
+    @pytest.mark.parametrize(("n_votes", "n_classes"), [(20, 5), (10, 6)])
+    def test_all_vote_fractions(self, backend: str, n_votes: int, n_classes: int) -> None:
+        # Exhaustive over the outputs of a 20-member (10-member) vote among 5 (6) classes:
+        # 10626 (3003) vectors, many of them with F(k) = 0.5 next to an empty class.
+        probs = _vote_fractions(n_votes, n_classes)
+        np.testing.assert_allclose(probs.sum(axis=-1), 1.0)
+        violations = probs[~_sublevel_sets_are_intervals(_scores_as_numpy(backend, probs))]
+        assert len(violations) == 0, f"{len(violations)} of {len(probs)} vectors, first: {violations[0]}"
 
 
 class TestRPSValidation:

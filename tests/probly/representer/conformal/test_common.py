@@ -124,6 +124,19 @@ def test_ordinal_prediction_set_with_rps_score() -> None:
         np.testing.assert_array_equal(included, np.arange(included[0], included[-1] + 1))
 
 
+def test_ordinal_prediction_set_with_tied_rps_scores() -> None:
+    # The cumulative distribution is 0.5 after the second and after the third class, so the
+    # three classes in the middle have the same score and enter the set together.
+    probs = np.tile([0.05, 0.45, 0.0, 0.45, 0.0, 0.05], (12, 1))
+    y_calib = np.ones(8, dtype=int)
+
+    calibrated = calibrate(conformal_rps(DummyOrdinalClassifier()), 0.2, y_calib, probs[:8])
+    output = representer(calibrated).predict(probs[8:])
+
+    expected = np.tile([False, True, True, True, False, False], (4, 1))
+    np.testing.assert_array_equal(output.array, expected)
+
+
 def test_regression_prediction_set_with_absolute_error_score() -> None:
     x_calib = np.array([[0.0], [1.0], [2.0], [3.0]])
     y_calib = np.array([1.2, 2.7, 4.8, 7.1])
