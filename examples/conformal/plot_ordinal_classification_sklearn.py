@@ -56,10 +56,10 @@ sets = {name: np.asarray(representer(cal).predict(X_test).array) for name, cal i
 
 
 def is_contiguous(members: np.ndarray) -> np.ndarray:
-    """Return whether each set is an interval of adjacent classes."""
+    """Return whether each set is an interval of adjacent classes (an empty set has no gap)."""
     first = members.argmax(axis=-1)
     last = members.shape[-1] - 1 - members[:, ::-1].argmax(axis=-1)
-    return last - first + 1 == members.sum(axis=-1)
+    return (last - first + 1 == members.sum(axis=-1)) | ~members.any(axis=-1)
 
 
 # %%

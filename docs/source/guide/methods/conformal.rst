@@ -77,7 +77,8 @@ Classification
 
 In classification, the prediction is a set of labels, and the scores differ
 essentially in how much probability mass they require before they stop adding
-classes. The figure below, from the same example, shows the resulting set
+classes; :func:`conformal_rps`, which is meant for ordered classes, is the
+exception. The figure below, from the same example, shows the resulting set
 sizes at ``alpha = 0.1``: at the same coverage, LAC mostly returns one or two
 labels, whereas the adaptive scores return two or three labels more often.
 
