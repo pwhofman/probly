@@ -52,6 +52,7 @@ pytest.importorskip("jax")
             ("probly.conformal_scores", name, f"{name}(p, jnp.array([0, 1]))", f"probly.conformal_scores.{backend}.jax")
             for name, backend in (
                 ("lac_score", "lac"),
+                ("rps_score", "rps"),
                 ("dirichlet_rl_score_func", "dirichlet_relative_likelihood"),
                 ("absolute_error_score", "absolute_error"),
             )

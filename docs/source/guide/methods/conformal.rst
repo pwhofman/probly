@@ -77,7 +77,8 @@ Classification
 
 In classification, the prediction is a set of labels, and the scores differ
 essentially in how much probability mass they require before they stop adding
-classes. The figure below, from the same example, shows the resulting set
+classes; :func:`conformal_rps`, which is meant for ordered classes, is the
+exception. The figure below, from the same example, shows the resulting set
 sizes at ``alpha = 0.1``: at the same coverage, LAC mostly returns one or two
 labels, whereas the adaptive scores return two or three labels more often.
 
@@ -174,6 +175,34 @@ cost of reaching into the tail increases.
 :Reference: :cite:`angelopoulosGentleIntroduction2021`
 
 .. minigallery:: probly.method.conformal.conformal_raps
+
+.. _m-conformal-rps:
+
+:func:`conformal_rps <probly.transformation.conformal.conformal_rps>`
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Ranked probability score.** A score for *ordinal* classification, in which
+the classes are ordered. It compares the predicted cumulative distribution
+with the step function of the candidate label and averages the squared
+differences over the ``K - 1`` thresholds between adjacent classes. The score
+is smallest at the median of the predicted distribution and grows
+monotonically to both sides, so that the prediction set is always an interval
+of adjacent classes around the median. The scores above carry no such
+guarantee and may skip classes. The classes have to be given in their ordinal
+order.
+
+:Idea: The Brier score of the cumulative probabilities; a label is retained if
+    the predicted cumulative distribution is close to the step function at
+    that label.
+:Representation: A :ref:`set of labels <uq-sets>` with marginal coverage that
+    is contiguous in the order of the classes.
+:Advantages: Contiguous sets for every predicted distribution, without
+    requiring a unimodal model, and no hyperparameters.
+:Disadvantages: Only meaningful if the classes are ordered; the sets can be
+    larger than those of LAC, which is free to skip classes.
+:Reference: :cite:`haasReliableConformal2026`
+
+.. minigallery:: probly.method.conformal.conformal_rps
 
 Regression
 ----------
@@ -307,7 +336,9 @@ average set size matters most. When conditional coverage matters as well, the
 adaptive scores are preferable: :func:`conformal_aps` distributes the coverage
 most evenly but produces the largest sets, whereas :func:`conformal_raps` and
 :func:`conformal_saps` give up some of this evenness in exchange for smaller
-sets. For regression, :func:`conformal_absolute_error` is the default unless
+sets. When the classes are ordered, :func:`conformal_rps` is the score that
+returns intervals of adjacent classes. For regression,
+:func:`conformal_absolute_error` is the default unless
 the base model can predict quantiles, in which case :func:`conformal_cqr_r` is
 usually preferable.
 
@@ -336,6 +367,7 @@ Full API
     conformal_aps
     conformal_saps
     conformal_raps
+    conformal_rps
     conformal_absolute_error
     conformal_cqr
     conformal_cqr_r

@@ -20,6 +20,7 @@ from probly.conformal_scores import (
     inner_product_score_func,
     kl_divergence_score_func,
     lac_score,
+    rps_score,
     tv_score_func,
     uacqr_score,
     wasserstein_distance_score_func,
@@ -69,6 +70,7 @@ def test_broadcast_target_gradients():
     [
         APSScore(randomized=False),
         lac_score,
+        rps_score,
         RAPSScore(randomized=False, lambda_reg=0.3, k_reg=1),
         SAPSScore(randomized=False, lambda_val=0.3),
         tv_score_func,

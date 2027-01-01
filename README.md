@@ -233,7 +233,7 @@ Instead of committing to a single second-order distribution, credal methods repr
 Distribution-free prediction sets/intervals that provide finite-sample coverage guarantees. Those sets/intervals are guaranteed to contain the true value.
 
 <details>
-<summary><strong>Show all 8 methods</strong></summary>
+<summary><strong>Show all 9 methods</strong></summary>
 
 | Method | Reference | Backends |
 | :--- | :--- | :--- |
@@ -241,6 +241,7 @@ Distribution-free prediction sets/intervals that provide finite-sample coverage 
 | APS (`conformal_aps`) | [Romano et al., 2020](https://arxiv.org/abs/2006.02544) | torch · flax · sklearn |
 | SAPS (`conformal_saps`) | [Huang et al., 2024](https://arxiv.org/abs/2310.06430) | torch · flax · sklearn |
 | RAPS (`conformal_raps`) | [Angelopoulos et al., 2021](https://arxiv.org/abs/2009.14193) | torch · flax · sklearn |
+| RPS (`conformal_rps`) | [Haas et al., 2026](https://proceedings.mlr.press/v337/haas26a.html) | torch · flax · sklearn |
 | Absolute-error CP (`conformal_absolute_error`) | [Angelopoulos & Bates, 2021](https://arxiv.org/abs/2107.07511) | torch · flax · sklearn |
 | CQR (`conformal_cqr`) | [Romano et al., 2019](https://arxiv.org/abs/1905.03222) | torch · flax · sklearn |
 | CQR-r (`conformal_cqr_r`) | [Sesia & Candès, 2020](https://arxiv.org/abs/1909.05433) | torch · flax · sklearn |
